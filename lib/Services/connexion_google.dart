@@ -13,13 +13,21 @@ const _messageClientManquant =
 /// Garde l'init du singleton `GoogleSignIn` (une seule fois, sinon comportement indéfini).
 Future<void>? _initialisationGoogle;
 
-Future<void> _initialiserGoogle() async {
+Future<void> _initialiserGoogle(FaitsConfigGoogle faits) async {
   final enCours = _initialisationGoogle;
   if (enCours != null) {
     await enCours;
     return;
   }
-  final future = GoogleSignIn.instance.initialize();
+  // google_sign_in 7.2 : clientId = client de l'app, serverClientId = client
+  // Web (audience de l'idToken). Sur iOS, sans ces deux valeurs le SDK retombe
+  // sur Info.plist ; les passer explicitement évite qu'un GoogleService-Info
+  // d'un autre client remplace le GIDClientID dont le schéma d'URL est déclaré.
+  final params = parametresInitGoogle(faits);
+  final future = GoogleSignIn.instance.initialize(
+    clientId: params.clientId,
+    serverClientId: params.serverClientId,
+  );
   _initialisationGoogle = future;
   try {
     await future;
@@ -38,7 +46,8 @@ Future<void> _initialiserGoogle() async {
 /// puis une seconde si seul le schéma d'URL manque). Le process mourrait
 /// avant tout `catch` Dart.
 Future<String?> obtenirIdTokenGoogle() async {
-  final verdict = evaluerConfigGoogle(await lecteurFaitsConfigGoogle());
+  final faits = await lecteurFaitsConfigGoogle();
+  final verdict = evaluerConfigGoogle(faits);
   if (!verdict.appelSdkAutorise) {
     throw ApiException(
       statusCode: 0,
@@ -49,7 +58,7 @@ Future<String?> obtenirIdTokenGoogle() async {
     );
   }
   try {
-    await _initialiserGoogle();
+    await _initialiserGoogle(faits);
     if (!GoogleSignIn.instance.supportsAuthenticate()) {
       throw const ApiException(
         statusCode: 0,

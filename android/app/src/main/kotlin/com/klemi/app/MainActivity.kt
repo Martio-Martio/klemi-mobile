@@ -14,22 +14,24 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
+                val serverClientId = clientWebId()
                 result.success(
                     mapOf(
                         "gidClientId" to "",
                         "schemesUrl" to emptyList<String>(),
-                        "clientWebPresent" to clientWebPresent(),
+                        "clientWebPresent" to serverClientId.isNotEmpty(),
+                        "serverClientId" to serverClientId,
                     ),
                 )
             }
     }
 
-    /// Vrai seulement si le plugin google-services a généré un client web
-    /// (`oauth_client` de type 3 → `default_web_client_id`).
+    /// Client OAuth Web (`default_web_client_id`), ou chaîne vide s'il manque.
+    /// Identifiant public, lu tel quel : rien n'est inventé.
     @SuppressLint("DiscouragedApi")
-    private fun clientWebPresent(): Boolean {
+    private fun clientWebId(): String {
         val id = resources.getIdentifier("default_web_client_id", "string", packageName)
-        if (id == 0) return false
-        return getString(id).trim().isNotEmpty()
+        if (id == 0) return ""
+        return getString(id).trim()
     }
 }

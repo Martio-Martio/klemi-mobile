@@ -14,12 +14,52 @@ class FaitsConfigGoogle {
   final List<String> schemesUrl;
   final bool clientWebAndroidPresent;
 
+  /// Client OAuth Web (`GIDServerClientID` / `default_web_client_id`).
+  /// Audience de l'idToken. Vide tant que la clé native n'est pas lue.
+  final String? serverClientId;
+
   const FaitsConfigGoogle({
     this.plateforme = PlateformeMobile.autre,
     this.gidClientId,
     this.schemesUrl = const [],
     this.clientWebAndroidPresent = false,
+    this.serverClientId,
   });
+}
+
+/// Identifiants à passer à `GoogleSignIn.initialize`.
+///
+/// Sur iOS, [clientId] est le client iOS (celui du schéma d'URL) et
+/// [serverClientId] le client Web. Sur Android, seul [serverClientId]
+/// est renseigné : le plugin traite un `clientId` comme un client serveur.
+class ParametresInitGoogle {
+  final String? clientId;
+  final String? serverClientId;
+
+  const ParametresInitGoogle({this.clientId, this.serverClientId});
+}
+
+String? _identifiantOuNull(String? brut) {
+  final id = brut?.trim() ?? '';
+  if (id.isEmpty) return null;
+  return id;
+}
+
+/// Choisit les identifiants réels déjà lus dans la config native.
+/// N'invente aucun client : une clé absente reste `null`.
+ParametresInitGoogle parametresInitGoogle(FaitsConfigGoogle faits) {
+  final serveur = _identifiantOuNull(faits.serverClientId);
+  switch (faits.plateforme) {
+    case PlateformeMobile.ios:
+      return ParametresInitGoogle(
+        clientId: _identifiantOuNull(faits.gidClientId),
+        serverClientId: serveur,
+      );
+    case PlateformeMobile.android:
+      return ParametresInitGoogle(serverClientId: serveur);
+    case PlateformeMobile.autre:
+      return const ParametresInitGoogle();
+  }
 }
 
 /// Décision du garde-fou. [appelSdkAutorise] à faux : ne pas toucher à
@@ -144,6 +184,7 @@ Future<FaitsConfigGoogle> lireFaitsConfigGoogleNatif() async {
       gidClientId: brut?['gidClientId'] as String?,
       schemesUrl: _lireSchemes(brut?['schemesUrl']),
       clientWebAndroidPresent: brut?['clientWebPresent'] == true,
+      serverClientId: brut?['serverClientId'] as String?,
     );
   } catch (_) {
     // Canal absent ou lecture impossible : même verdict qu'une config vide,

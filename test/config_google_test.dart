@@ -40,6 +40,45 @@ void main() {
     });
   });
 
+  group('parametresInitGoogle', () {
+    test('iOS passe le client iOS et le client Web déjà lus', () {
+      final params = parametresInitGoogle(
+        const FaitsConfigGoogle(
+          plateforme: PlateformeMobile.ios,
+          gidClientId: '  $_clientIos  ',
+          schemesUrl: [_schemeIos],
+          serverClientId: '  web-client.apps.googleusercontent.com  ',
+        ),
+      );
+      expect(params.clientId, _clientIos);
+      expect(params.serverClientId, 'web-client.apps.googleusercontent.com');
+    });
+
+    test('iOS sans client Web ne fabrique pas de serverClientId', () {
+      final params = parametresInitGoogle(
+        const FaitsConfigGoogle(
+          plateforme: PlateformeMobile.ios,
+          gidClientId: _clientIos,
+          schemesUrl: [_schemeIos],
+        ),
+      );
+      expect(params.clientId, _clientIos);
+      expect(params.serverClientId, isNull);
+    });
+
+    test('Android ne passe que le client Web comme serverClientId', () {
+      final params = parametresInitGoogle(
+        const FaitsConfigGoogle(
+          plateforme: PlateformeMobile.android,
+          clientWebAndroidPresent: true,
+          serverClientId: 'web-client.apps.googleusercontent.com',
+        ),
+      );
+      expect(params.clientId, isNull);
+      expect(params.serverClientId, 'web-client.apps.googleusercontent.com');
+    });
+  });
+
   group('evaluerConfigGoogle', () {
     test('iOS sans GIDClientID interdit l\'appel au SDK', () {
       final verdict = evaluerConfigGoogle(

@@ -44,7 +44,7 @@
 					<key>UISceneConfigurationName</key>
 					<string>flutter</string>
 					<key>UISceneDelegateClassName</key>
-					<string>FlutterSceneDelegate</string>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
 					<key>UISceneStoryboardFile</key>
 					<string>Main</string>
 				</dict>
@@ -73,6 +73,12 @@
 	<!-- Client OAuth iOS public (GIDClientID + schéma REVERSED_CLIENT_ID), bundle com.klemi.app. -->
 	<key>GIDClientID</key>
 	<string>276989028193-bhf2v7ka3iq9rsi9f4mnopsan72ar884.apps.googleusercontent.com</string>
+	<!-- Client OAuth Web public, audience de l'idToken. Même valeur que default_web_client_id. -->
+	<key>GIDServerClientID</key>
+	<string>276989028193-aen39j43o3hiug271eorbr5mkosucsa3.apps.googleusercontent.com</string>
+	<!-- Le callback OAuth (schéma Google) ne doit pas être avalé comme lien Flutter. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
