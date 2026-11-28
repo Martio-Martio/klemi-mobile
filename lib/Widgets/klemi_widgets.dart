@@ -31,18 +31,26 @@ class KlemiBouton extends StatelessWidget {
   Widget build(BuildContext context) {
     final desactive = onPressed == null;
     final enfants = <Widget>[
-      Text(
-        libelle,
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w800,
-          fontFamilyFallback: AppTheme.famillesSecours,
-          color: desactive ? AppTheme.texteDiscret : couleurTexte,
+      Flexible(
+        child: Text(
+          libelle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            fontFamilyFallback: AppTheme.famillesSecours,
+            color: desactive ? AppTheme.texteDiscret : couleurTexte,
+          ),
         ),
       ),
       if (icone != null) ...[
         const SizedBox(width: 10),
-        Icon(icone, size: 20, color: desactive ? AppTheme.texteDiscret : couleurTexte),
+        Icon(
+          icone,
+          size: 20,
+          color: desactive ? AppTheme.texteDiscret : couleurTexte,
+        ),
       ],
     ];
     return SizedBox(
@@ -100,13 +108,19 @@ class KlemiBoutonSecondaire extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icone != null) ...[Icon(icone, size: 18), const SizedBox(width: 8)],
+            if (icone != null) ...[
+              Icon(icone, size: 18),
+              const SizedBox(width: 8),
+            ],
             Flexible(
               child: Text(
                 libelle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],
@@ -452,7 +466,11 @@ class LogoKlemi extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Image.asset('assets/logos/logo_klemi.png', width: taille, height: taille),
+        Image.asset(
+          'assets/logos/logo_klemi.png',
+          width: taille,
+          height: taille,
+        ),
         const SizedBox(width: 10),
         const Text(
           'Klemi',

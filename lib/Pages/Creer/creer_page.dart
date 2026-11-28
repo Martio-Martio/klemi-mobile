@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../Configuration/app_theme.dart';
@@ -15,11 +18,22 @@ import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/klemi_zone_photos.dart';
 import '../Auth/langue_page.dart';
 
+typedef SelecteurFichier =
+    Future<File?> Function(List<String> extensionsAutorisees);
+
 /// 3.1 · Créer un contenu : type, source, langue effective, options, génération.
 class CreerPage extends StatefulWidget {
   final VoidCallback? onGenere; // retour au feed après génération
   final CreationApi? api; // injectable pour tests
-  const CreerPage({super.key, this.onGenere, this.api});
+  final SelecteurFichier? selecteurFichier;
+  final ImagePicker? imagePicker;
+  const CreerPage({
+    super.key,
+    this.onGenere,
+    this.api,
+    this.selecteurFichier,
+    this.imagePicker,
+  });
 
   @override
   State<CreerPage> createState() => _CreerPageState();
@@ -30,31 +44,46 @@ class _CreerPageState extends State<CreerPage> {
   String _source = 'file';
   int _questions = 10;
   int _duree = 0; // 0 court, 1 moyen
-  bool _fichierDepose = true;
+  File? _fichier;
+  int? _tailleFichier;
   List<File> _photos = const [];
   bool _enCours = false;
 
+  final _texte = TextEditingController();
+  final _urlYoutube = TextEditingController();
+
   late final CreationApi _api = widget.api ?? CreationApi();
 
+  List<String> get _extensionsFichier => _type == TypeContenu.podcast
+      ? const ['pdf']
+      : const ['pdf', 'docx', 'pptx'];
+
+  @override
+  void dispose() {
+    _texte.dispose();
+    _urlYoutube.dispose();
+    super.dispose();
+  }
+
   Color get _couleurType => switch (_type) {
-        TypeContenu.quiz => AppTheme.orange,
-        TypeContenu.fiche => AppTheme.vert,
-        TypeContenu.podcast => AppTheme.bleu,
-      };
+    TypeContenu.quiz => AppTheme.orange,
+    TypeContenu.fiche => AppTheme.vert,
+    TypeContenu.podcast => AppTheme.bleu,
+  };
 
   String get _libelleCta => switch (_type) {
-        TypeContenu.quiz => 'Générer le quiz',
-        TypeContenu.fiche => 'Générer la fiche',
-        TypeContenu.podcast => 'Générer le podcast',
-      };
+    TypeContenu.quiz => 'Générer le quiz',
+    TypeContenu.fiche => 'Générer la fiche',
+    TypeContenu.podcast => 'Générer le podcast',
+  };
 
   /// Langue effective = `langue` pour quiz/fiche, `langueAudio` pour podcast.
   /// Règle split Phase 2 — l'API renverra 400 `UNSUPPORTED_LANGUAGE` si la
   /// langue n'est pas cohérente avec le type.
   Langue _langueEffective(AppState etat) => switch (_type) {
-        TypeContenu.quiz || TypeContenu.fiche => etat.langue,
-        TypeContenu.podcast => etat.langueAudio,
-      };
+    TypeContenu.quiz || TypeContenu.fiche => etat.langue,
+    TypeContenu.podcast => etat.langueAudio,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -71,16 +100,29 @@ class _CreerPageState extends State<CreerPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Créer', style: Theme.of(context).textTheme.titleLarge),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppTheme.blanc,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppTheme.bordure),
-                  ),
-                  child: Text('${etat.generationsRestantes} générations restantes',
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.blanc,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.bordure),
+                    ),
+                    child: Text(
+                      '${etat.generationsRestantes} générations restantes',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.texteDiscret)),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.texteDiscret,
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -90,11 +132,26 @@ class _CreerPageState extends State<CreerPage> {
             _titre('Que veux‑tu créer ?'),
             Row(
               children: [
-                _carteType(TypeContenu.quiz, 'Quiz', Icons.help_outline, AppTheme.orange),
+                _carteType(
+                  TypeContenu.quiz,
+                  'Quiz',
+                  Icons.help_outline,
+                  AppTheme.orange,
+                ),
                 const SizedBox(width: 8),
-                _carteType(TypeContenu.fiche, 'Fiche', Icons.description_outlined, AppTheme.vert),
+                _carteType(
+                  TypeContenu.fiche,
+                  'Fiche',
+                  Icons.description_outlined,
+                  AppTheme.vert,
+                ),
                 const SizedBox(width: 8),
-                _carteType(TypeContenu.podcast, 'Podcast', Icons.mic_none, AppTheme.bleu),
+                _carteType(
+                  TypeContenu.podcast,
+                  'Podcast',
+                  Icons.mic_none,
+                  AppTheme.bleu,
+                ),
               ],
             ),
             const SizedBox(height: 16),
@@ -107,9 +164,29 @@ class _CreerPageState extends State<CreerPage> {
               crossAxisSpacing: 8,
               childAspectRatio: 3,
               children: [
-                _carteSource('file', 'Fichier', 'PDF, DOCX, PPTX', Icons.insert_drive_file_outlined),
-                _carteSource('photo', 'Photo du cours', 'Appareil photo', Icons.photo_camera_outlined),
-                _carteSource('youtube', 'YouTube', 'Lien vidéo', Icons.smart_display_outlined),
+                _carteSource(
+                  'file',
+                  'Fichier',
+                  _type == TypeContenu.podcast
+                      ? 'PDF uniquement'
+                      : 'PDF, DOCX, PPTX',
+                  Icons.insert_drive_file_outlined,
+                ),
+                _carteSource(
+                  'photo',
+                  'Photo du cours',
+                  _type == TypeContenu.podcast
+                      ? 'Quiz/fiche uniquement'
+                      : 'Appareil photo',
+                  Icons.photo_camera_outlined,
+                  disponible: _type != TypeContenu.podcast,
+                ),
+                _carteSource(
+                  'youtube',
+                  'YouTube',
+                  'Lien vidéo',
+                  Icons.smart_display_outlined,
+                ),
                 _carteSource('text', 'Texte', 'Coller ou dicter', Icons.notes),
               ],
             ),
@@ -138,7 +215,8 @@ class _CreerPageState extends State<CreerPage> {
   // ─── Bandeau langue ────────────────────────────────────────────────────
 
   Widget _bandeauLangue(Langue langue) {
-    final usePolicesSecours = langue.id == 'bm' || langue.id == 'sus' || langue.id == 'ful';
+    final usePolicesSecours =
+        langue.id == 'bm' || langue.id == 'sus' || langue.id == 'ful';
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
       decoration: BoxDecoration(
@@ -186,14 +264,20 @@ class _CreerPageState extends State<CreerPage> {
             ),
           ),
           TextButton(
-            onPressed: () => Navigator.of(context).push(routeGlissante(const LanguePage())),
+            onPressed: () =>
+                Navigator.of(context).push(routeGlissante(const LanguePage())),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 36),
             ),
-            child: const Text('Changer',
-                style: TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.bleuFonce)),
+            child: const Text(
+              'Changer',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.bleuFonce,
+              ),
+            ),
           ),
         ],
       ),
@@ -201,24 +285,84 @@ class _CreerPageState extends State<CreerPage> {
   }
 
   String get _motType => switch (_type) {
-        TypeContenu.quiz => 'quiz',
-        TypeContenu.fiche => 'fiche',
-        TypeContenu.podcast => 'podcast',
-      };
+    TypeContenu.quiz => 'quiz',
+    TypeContenu.fiche => 'fiche',
+    TypeContenu.podcast => 'podcast',
+  };
 
   // ─── Zone source ───────────────────────────────────────────────────────
 
   Widget _zoneSource() {
-    if (_source == 'photo') {
-      return KlemiZonePhotos(
+    return switch (_source) {
+      'photo' => KlemiZonePhotos(
         photos: _photos,
+        picker: widget.imagePicker,
         onChanged: (liste) => setState(() => _photos = liste),
+      ),
+      'youtube' => TextField(
+        controller: _urlYoutube,
+        keyboardType: TextInputType.url,
+        textInputAction: TextInputAction.done,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: const TextStyle(
+          fontSize: 16,
+          color: AppTheme.navy,
+          fontFamilyFallback: AppTheme.famillesSecours,
+        ),
+        decoration: const InputDecoration(
+          labelText: 'Lien de la vidéo YouTube',
+          hintText: 'https://www.youtube.com/watch?v=…',
+          prefixIcon: Icon(Icons.smart_display_outlined),
+        ),
+      ),
+      'text' => TextField(
+        controller: _texte,
+        keyboardType: TextInputType.multiline,
+        textCapitalization: TextCapitalization.sentences,
+        minLines: 6,
+        maxLines: 10,
+        style: const TextStyle(
+          fontSize: 16,
+          color: AppTheme.navy,
+          fontFamilyFallback: AppTheme.famillesSecours,
+        ),
+        decoration: const InputDecoration(
+          labelText: 'Contenu du cours',
+          hintText: 'Colle, saisis ou dicte le texte de ton cours…',
+          alignLabelWithHint: true,
+        ),
+      ),
+      _ => _zoneFichier(),
+    };
+  }
+
+  Widget _zoneFichier() {
+    final fichier = _fichier;
+    if (fichier == null) {
+      return OutlinedButton.icon(
+        onPressed: _choisirFichier,
+        icon: const Icon(Icons.upload_outlined),
+        label: const Text('Choisir un fichier'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          foregroundColor: AppTheme.navy,
+          side: const BorderSide(color: AppTheme.bordurePointillee, width: 2),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
       );
     }
-    // Pour les autres sources on garde le mock temporaire (sera remplacé par
-    // un vrai picker / champ URL / champ texte quand l'API sera branchée).
-    if (_fichierDepose) {
-      return Container(
+
+    final extension = p
+        .extension(fichier.path)
+        .replaceFirst('.', '')
+        .toUpperCase();
+    return InkWell(
+      onTap: _choisirFichier,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: AppTheme.beigeClair,
@@ -235,40 +379,107 @@ class _CreerPageState extends State<CreerPage> {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: AppTheme.bordure),
               ),
-              child: const Icon(Icons.upload_outlined, size: 20, color: AppTheme.navy),
+              child: const Icon(
+                Icons.description_outlined,
+                size: 20,
+                color: AppTheme.navy,
+              ),
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('cours_histoire_3e.pdf',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                  Text('12 pages · 1,8 Mo · prêt',
-                      style: TextStyle(fontSize: 12, color: AppTheme.texteDiscret)),
+                  Text(
+                    p.basename(fichier.path),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    '$extension · ${_formaterTaille(_tailleFichier ?? 0)} · prêt',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                 ],
               ),
             ),
             IconButton(
               tooltip: 'Retirer le fichier',
-              onPressed: () => setState(() => _fichierDepose = false),
+              onPressed: () => setState(() {
+                _fichier = null;
+                _tailleFichier = null;
+              }),
               icon: const Icon(Icons.close, size: 18),
             ),
           ],
         ),
-      );
-    }
-    return OutlinedButton.icon(
-      onPressed: () => setState(() => _fichierDepose = true),
-      icon: const Icon(Icons.upload_outlined),
-      label: const Text('Choisir un fichier'),
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
-        foregroundColor: AppTheme.navy,
-        side: const BorderSide(color: AppTheme.bordurePointillee, width: 2),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );
+  }
+
+  Future<void> _choisirFichier() async {
+    final extensions = _extensionsFichier;
+    try {
+      File? selection;
+      if (widget.selecteurFichier != null) {
+        selection = await widget.selecteurFichier!(extensions);
+      } else {
+        final resultat = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: extensions,
+          allowMultiple: false,
+        );
+        if (resultat == null) return;
+        final chemin = resultat.files.single.path;
+        if (chemin == null) {
+          _snack(
+            'Impossible de lire le chemin de ce fichier. Essaie un autre document.',
+          );
+          return;
+        }
+        selection = File(chemin);
+      }
+      if (selection == null || !mounted) return;
+      final extension = p
+          .extension(selection.path)
+          .replaceFirst('.', '')
+          .toLowerCase();
+      if (!extensions.contains(extension)) {
+        _snack(
+          'Format non pris en charge. Choisis ${extensions.join(', ').toUpperCase()}.',
+        );
+        return;
+      }
+      if (!selection.existsSync()) {
+        _snack(
+          'Le fichier sélectionné n\'est plus accessible. Choisis-le à nouveau.',
+        );
+        return;
+      }
+      final taille = selection.lengthSync();
+      setState(() {
+        _fichier = selection;
+        _tailleFichier = taille;
+      });
+    } on Exception {
+      if (mounted) {
+        _snack('Impossible d\'ouvrir le sélecteur de fichiers. Réessaie.');
+      }
+    }
+  }
+
+  String _formaterTaille(int octets) {
+    if (octets >= 1024 * 1024) {
+      return '${(octets / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} Mo';
+    }
+    if (octets >= 1024) return '${(octets / 1024).ceil()} Ko';
+    return '$octets octets';
   }
 
   // ─── Options par type ──────────────────────────────────────────────────
@@ -282,17 +493,34 @@ class _CreerPageState extends State<CreerPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Questions',
-                    style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+                const Text(
+                  'Questions',
+                  style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _plusMoins(Icons.remove,
-                        () => setState(() => _questions = (_questions - 5).clamp(5, 40).toInt())),
-                    Text('$_questions',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                    _plusMoins(Icons.add,
-                        () => setState(() => _questions = (_questions + 5).clamp(5, 40).toInt())),
+                    _plusMoins(
+                      Icons.remove,
+                      () => setState(
+                        () =>
+                            _questions = (_questions - 5).clamp(5, 40).toInt(),
+                      ),
+                    ),
+                    Text(
+                      '$_questions',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    _plusMoins(
+                      Icons.add,
+                      () => setState(
+                        () =>
+                            _questions = (_questions + 5).clamp(5, 40).toInt(),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -306,16 +534,24 @@ class _CreerPageState extends State<CreerPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Niveau', style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+                const Text(
+                  'Niveau',
+                  style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
+                ),
                 const SizedBox(height: 6),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
-                      child: Text('${etat.classe} · ${etat.niveauEtudes.libelle}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                      child: Text(
+                        '${etat.classe} · ${etat.niveauEtudes.libelle}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                     const Icon(Icons.expand_more, size: 16),
                   ],
@@ -334,8 +570,10 @@ class _CreerPageState extends State<CreerPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Durée · deux voix (Fanta et Musa)',
-              style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+          const Text(
+            'Durée · deux voix (Fanta et Musa)',
+            style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
+          ),
           const SizedBox(height: 6),
           KlemiSegments(
             libelles: const ['Court · 5 min', 'Moyen · 12 min'],
@@ -353,10 +591,15 @@ class _CreerPageState extends State<CreerPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Sections', style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+          Text(
+            'Sections',
+            style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
+          ),
           SizedBox(height: 4),
-          Text('Essentiel · Dates clés · Lexique bilingue',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          Text(
+            'Essentiel · Dates clés · Lexique bilingue',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          ),
         ],
       ),
     );
@@ -370,11 +613,45 @@ class _CreerPageState extends State<CreerPage> {
     // Validation côté UI : les combos impossibles ne doivent pas atteindre
     // l'API (sinon 400 UNSUPPORTED_LANGUAGE ou 400 PODCAST_IMAGES_NON_SUPPORTE).
     if (_type == TypeContenu.podcast && _source == 'photo') {
-      _snack('Les podcasts ne se génèrent pas depuis des photos — choisis texte, fichier ou YouTube.');
+      _snack(
+        'Les podcasts ne se génèrent pas depuis des photos — choisis texte, fichier ou YouTube.',
+      );
       return;
     }
     if (_source == 'photo' && _photos.isEmpty) {
       _snack('Ajoute au moins une photo de ton cours.');
+      return;
+    }
+    if (_source == 'file') {
+      final fichier = _fichier;
+      if (fichier == null) {
+        _snack('Choisis un fichier avant de lancer la génération.');
+        return;
+      }
+      if (!fichier.existsSync()) {
+        _snack(
+          'Le fichier sélectionné n\'est plus accessible. Choisis-le à nouveau.',
+        );
+        return;
+      }
+      final extension = p
+          .extension(fichier.path)
+          .replaceFirst('.', '')
+          .toLowerCase();
+      if (!_extensionsFichier.contains(extension)) {
+        _snack(
+          'Ce format de fichier n\'est pas pris en charge pour $_motType.',
+        );
+        return;
+      }
+    }
+    if (_source == 'text' && _texte.text.trim().isEmpty) {
+      _snack('Ajoute un texte avant de lancer la génération.');
+      return;
+    }
+    if (_source == 'youtube' &&
+        !_estUrlYoutubeValide(_urlYoutube.text.trim())) {
+      _snack('Colle une URL YouTube valide (youtube.com ou youtu.be).');
       return;
     }
 
@@ -390,7 +667,9 @@ class _CreerPageState extends State<CreerPage> {
       final job = await _lancerGeneration(langue, options);
       if (!mounted) return;
       EasyLoading.dismiss();
-      _snack('Lancée. ID job : ${job.jobId}. Elle apparaîtra dans ton feed sous peu.');
+      _snack(
+        'Lancée. ID job : ${job.jobId}. Elle apparaîtra dans ton feed sous peu.',
+      );
       widget.onGenere?.call();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -401,54 +680,94 @@ class _CreerPageState extends State<CreerPage> {
     }
   }
 
-  Future<JobCreation> _lancerGeneration(String langue, OptionsCreation options) async {
+  Future<JobCreation> _lancerGeneration(
+    String langue,
+    OptionsCreation options,
+  ) async {
     final source = _construireSource();
     return switch (_type) {
       TypeContenu.quiz => switch (source) {
-          SourceFichier() => _api.genererQuizDepuisFichier(source, language: langue, options: options),
-          SourceImages() => _api.genererQuizDepuisImages(source, language: langue, options: options),
-          SourceYoutube() => _api.genererQuizDepuisYoutube(source, language: langue, options: options),
-          SourceTexte() => _api.genererQuizDepuisTexte(source, language: langue, options: options),
-        },
+        SourceFichier() => _api.genererQuizDepuisFichier(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceImages() => _api.genererQuizDepuisImages(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceYoutube() => _api.genererQuizDepuisYoutube(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceTexte() => _api.genererQuizDepuisTexte(
+          source,
+          language: langue,
+          options: options,
+        ),
+      },
       TypeContenu.fiche => switch (source) {
-          SourceFichier() => _api.genererFicheDepuisFichier(source, language: langue, options: options),
-          SourceImages() => _api.genererFicheDepuisImages(source, language: langue, options: options),
-          SourceYoutube() => _api.genererFicheDepuisYoutube(source, language: langue, options: options),
-          SourceTexte() => _api.genererFicheDepuisTexte(source, language: langue, options: options),
-        },
-      TypeContenu.podcast =>
-        _api.genererPodcast(source, language: langue, options: options),
+        SourceFichier() => _api.genererFicheDepuisFichier(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceImages() => _api.genererFicheDepuisImages(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceYoutube() => _api.genererFicheDepuisYoutube(
+          source,
+          language: langue,
+          options: options,
+        ),
+        SourceTexte() => _api.genererFicheDepuisTexte(
+          source,
+          language: langue,
+          options: options,
+        ),
+      },
+      TypeContenu.podcast => _api.genererPodcast(
+        source,
+        language: langue,
+        options: options,
+      ),
     };
   }
 
   SourceCreation _construireSource() {
-    switch (_source) {
-      case 'photo':
-        return SourceImages(_photos);
-      case 'youtube':
-        // Pas encore de champ URL dans l'UI — placeholder en attendant.
-        return const SourceYoutube('https://youtube.com/watch?v=xxxx');
-      case 'text':
-        return const SourceTexte('Contenu dicté par l\'utilisateur.');
-      case 'file':
-      default:
-        // Pas encore de file picker PDF — placeholder en attendant.
-        throw ApiException(
-          statusCode: 400,
-          message: 'Le picker de fichier PDF arrive bientôt. Utilise « Photo du cours » ou « Texte ».',
-          code: 'FILE_PICKER_NON_IMPLEMENTE',
-        );
-    }
+    return switch (_source) {
+      'photo' => SourceImages(_photos),
+      'youtube' => SourceYoutube(_urlYoutube.text.trim()),
+      'text' => SourceTexte(_texte.text.trim()),
+      _ => SourceFichier(_fichier!),
+    };
+  }
+
+  bool _estUrlYoutubeValide(String valeur) {
+    final uri = Uri.tryParse(valeur);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return false;
+    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+    final hote = uri.host.toLowerCase();
+    return hote == 'youtu.be' ||
+        hote == 'youtube.com' ||
+        hote.endsWith('.youtube.com');
   }
 
   void _surErreurApi(ApiException e) {
     if (e.code == 'UNSUPPORTED_LANGUAGE') {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Cette langue n\'est pas supportée pour ce type de contenu.'),
+          content: const Text(
+            'Cette langue n\'est pas supportée pour ce type de contenu.',
+          ),
           action: SnackBarAction(
             label: 'Changer',
-            onPressed: () => Navigator.of(context).push(routeGlissante(const LanguePage())),
+            onPressed: () =>
+                Navigator.of(context).push(routeGlissante(const LanguePage())),
           ),
           behavior: SnackBarBehavior.floating,
         ),
@@ -471,11 +790,19 @@ class _CreerPageState extends State<CreerPage> {
   // ─── Petits widgets utilitaires ────────────────────────────────────────
 
   Widget _titre(String t) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(t, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      t,
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+    ),
+  );
 
-  Widget _carteType(TypeContenu type, String libelle, IconData icone, Color couleur) {
+  Widget _carteType(
+    TypeContenu type,
+    String libelle,
+    IconData icone,
+    Color couleur,
+  ) {
     final actif = _type == type;
     return Expanded(
       child: InkWell(
@@ -487,7 +814,10 @@ class _CreerPageState extends State<CreerPage> {
           decoration: BoxDecoration(
             color: AppTheme.blanc,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: actif ? couleur : AppTheme.bordure, width: 2),
+            border: Border.all(
+              color: actif ? couleur : AppTheme.bordure,
+              width: 2,
+            ),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -495,11 +825,20 @@ class _CreerPageState extends State<CreerPage> {
               Container(
                 width: 32,
                 height: 32,
-                decoration: BoxDecoration(color: couleur, borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(
+                  color: couleur,
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 child: Icon(icone, size: 18, color: AppTheme.navy),
               ),
               const SizedBox(height: 6),
-              Text(libelle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              Text(
+                libelle,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ],
           ),
         ),
@@ -507,37 +846,59 @@ class _CreerPageState extends State<CreerPage> {
     );
   }
 
-  Widget _carteSource(String id, String libelle, String indice, IconData icone) {
+  Widget _carteSource(
+    String id,
+    String libelle,
+    String indice,
+    IconData icone, {
+    bool disponible = true,
+  }) {
     final actif = _source == id;
-    return InkWell(
-      onTap: () => setState(() => _source = id),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: AppTheme.blanc,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: actif ? AppTheme.navy : AppTheme.bordure, width: 2),
-        ),
-        child: Row(
-          children: [
-            Icon(icone, size: 20, color: AppTheme.navy),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(libelle,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                      overflow: TextOverflow.ellipsis),
-                  Text(indice,
-                      style: const TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
-                      overflow: TextOverflow.ellipsis),
-                ],
-              ),
+    return Opacity(
+      opacity: disponible ? 1 : 0.5,
+      child: InkWell(
+        onTap: disponible ? () => setState(() => _source = id) : null,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: AppTheme.blanc,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: actif ? AppTheme.navy : AppTheme.bordure,
+              width: 2,
             ),
-          ],
+          ),
+          child: Row(
+            children: [
+              Icon(icone, size: 20, color: AppTheme.navy),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      libelle,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      indice,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.texteDiscret,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

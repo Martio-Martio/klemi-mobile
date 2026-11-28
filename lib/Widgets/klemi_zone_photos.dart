@@ -62,7 +62,10 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
             ),
             const SizedBox(height: 16),
             ListTile(
-              leading: const Icon(Icons.photo_camera_outlined, color: AppTheme.navy),
+              leading: const Icon(
+                Icons.photo_camera_outlined,
+                color: AppTheme.navy,
+              ),
               title: const Text('Prendre une photo'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -70,7 +73,10 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined, color: AppTheme.navy),
+              leading: const Icon(
+                Icons.photo_library_outlined,
+                color: AppTheme.navy,
+              ),
               title: const Text('Importer depuis la galerie'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -86,7 +92,10 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
 
   Future<void> _prendrePhoto() async {
     try {
-      final xfile = await _picker.pickImage(source: ImageSource.camera, maxWidth: 2048);
+      final xfile = await _picker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 2048,
+      );
       if (xfile != null) await _ajouter([xfile]);
     } on PlatformException catch (e) {
       _afficherErreurPermission(e);
@@ -111,7 +120,9 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
     }
     final aAjouter = xfiles.take(libres);
     if (xfiles.length > libres) {
-      _afficherMessage('Seules les $libres premières photos ont été ajoutées (limite : $kMaxPhotos).');
+      _afficherMessage(
+        'Seules les $libres premières photos ont été ajoutées (limite : $kMaxPhotos).',
+      );
     }
 
     for (final xf in aAjouter) {
@@ -126,7 +137,10 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
     final taille = await f.length();
     if (taille <= kSeuilCompressionOctets) return f;
     final dir = await getTemporaryDirectory();
-    final cible = p.join(dir.path, 'klemi_${DateTime.now().microsecondsSinceEpoch}.jpg');
+    final cible = p.join(
+      dir.path,
+      'klemi_${DateTime.now().microsecondsSinceEpoch}.jpg',
+    );
     final resultat = await FlutterImageCompress.compressAndGetFile(
       f.absolute.path,
       cible,
@@ -145,13 +159,14 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
   void _reordonner(int ancien, int nouveau) {
     final liste = List<File>.of(widget.photos);
     final file = liste.removeAt(ancien);
-    liste.insert(nouveau > ancien ? nouveau - 1 : nouveau, file);
+    liste.insert(nouveau, file);
     HapticFeedback.selectionClick();
     widget.onChanged(liste);
   }
 
   void _afficherErreurPermission(PlatformException e) {
-    final msg = e.code == 'camera_access_denied' || e.code == 'photo_access_denied'
+    final msg =
+        e.code == 'camera_access_denied' || e.code == 'photo_access_denied'
         ? 'Permission refusée. Active l\'accès dans les réglages de ton téléphone.'
         : 'Impossible d\'ouvrir : ${e.message ?? e.code}';
     _afficherMessage(msg);
@@ -168,11 +183,7 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
     if (widget.photos.isEmpty) return _vuePlaceholder();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _grille(),
-        const SizedBox(height: 8),
-        _ligneCompteur(),
-      ],
+      children: [_grille(), const SizedBox(height: 8), _ligneCompteur()],
     );
   }
 
@@ -193,7 +204,11 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
             SizedBox(height: 8),
             Text(
               'Ajoute des photos de ton cours',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.navy),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navy,
+              ),
             ),
             SizedBox(height: 4),
             Text(
@@ -215,7 +230,8 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
       builder: (context, contraintes) {
         const colonnes = 3;
         const espace = 8.0;
-        final tuileLargeur = (contraintes.maxWidth - espace * (colonnes - 1)) / colonnes;
+        final tuileLargeur =
+            (contraintes.maxWidth - espace * (colonnes - 1)) / colonnes;
         final items = widget.photos;
         final nbCases = items.length + (items.length < kMaxPhotos ? 1 : 0);
         return Wrap(
@@ -297,7 +313,11 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,
-                  child: const Icon(Icons.close, size: 16, color: AppTheme.navy),
+                  child: const Icon(
+                    Icons.close,
+                    size: 16,
+                    color: AppTheme.navy,
+                  ),
                 ),
               ),
             ),
@@ -324,7 +344,9 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
           borderRadius: BorderRadius.circular(AppTheme.radiusCarte),
           border: Border.all(color: AppTheme.bordurePointillee, width: 2),
         ),
-        child: const Center(child: Icon(Icons.add, size: 28, color: AppTheme.navy)),
+        child: const Center(
+          child: Icon(Icons.add, size: 28, color: AppTheme.navy),
+        ),
       ),
     );
   }
@@ -334,7 +356,9 @@ class _KlemiZonePhotosState extends State<KlemiZonePhotos> {
     return FutureBuilder<int>(
       future: _tailleTotaleOctets(),
       builder: (ctx, snap) {
-        final mo = snap.hasData ? (snap.data! / (1024 * 1024)).toStringAsFixed(1) : '…';
+        final mo = snap.hasData
+            ? (snap.data! / (1024 * 1024)).toStringAsFixed(1)
+            : '…';
         return Text(
           '$n photo${n > 1 ? 's' : ''} · ~$mo Mo',
           style: const TextStyle(fontSize: 12, color: AppTheme.texteDiscret),
