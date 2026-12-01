@@ -76,7 +76,11 @@ class _InscriptionPageState extends State<InscriptionPage> {
       if (!mounted) return;
       EasyLoading.dismiss();
       Navigator.of(context).push(routeGlissante(
-        CodePage(numero: numero, tempToken: demarrage.tempToken),
+        CodePage(
+          numero: numero,
+          indicatif: _pays.callingCodes,
+          tempToken: demarrage.tempToken,
+        ),
       ));
     } on ApiException catch (e) {
       if (!mounted) return;

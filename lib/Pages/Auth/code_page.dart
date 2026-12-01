@@ -16,9 +16,16 @@ import '../../Widgets/klemi_widgets.dart';
 /// 1.3 · Saisie du code WhatsApp (6 chiffres) avec clavier intégré.
 class CodePage extends StatefulWidget {
   final String numero;
+  final String indicatif;
   final String? tempToken;
   final MobileAuthApi? api; // injectable pour les tests
-  const CodePage({super.key, this.numero = '', this.tempToken, this.api});
+  const CodePage({
+    super.key,
+    this.numero = '',
+    this.indicatif = '+223',
+    this.tempToken,
+    this.api,
+  });
 
   @override
   State<CodePage> createState() => _CodePageState();
@@ -150,9 +157,16 @@ class _CodePageState extends State<CodePage> {
   }
 
   String get _numeroMasque {
-    final n = widget.numero.replaceAll(' ', '');
-    if (n.length < 4) return '+223 70 •• •• ••';
-    return '+223 ${n.substring(0, 2)} •• •• ${n.substring(n.length - 2)}';
+    final brut = widget.numero.replaceAll(' ', '');
+    final indicatif = widget.indicatif;
+    // On enlève l'indicatif pour ne masquer que la partie locale ; si le
+    // numéro ne le contient pas (flow démo sans API), on retombe sur la
+    // chaîne brute.
+    final local = brut.startsWith(indicatif)
+        ? brut.substring(indicatif.length)
+        : brut;
+    if (local.length < 4) return '$indicatif 70 •• •• ••';
+    return '$indicatif ${local.substring(0, 2)} •• •• ${local.substring(local.length - 2)}';
   }
 
   @override

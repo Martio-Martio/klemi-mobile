@@ -61,7 +61,11 @@ class _ConnexionPageState extends State<ConnexionPage> {
       EasyLoading.dismiss();
       Navigator.of(context).push(
         routeGlissante(
-          CodePage(numero: numero, tempToken: demarrage.tempToken),
+          CodePage(
+            numero: numero,
+            indicatif: _pays.callingCodes,
+            tempToken: demarrage.tempToken,
+          ),
         ),
       );
     } on ApiException catch (e) {
