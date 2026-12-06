@@ -1,6 +1,0 @@
-appId: com.klemi.app
----
-- tapOn: "Biblio"
-- extendedWaitUntil:
-    visible: "Quiz mobile|Bibliothèque|Mes contenus"
-    timeout: 30000
