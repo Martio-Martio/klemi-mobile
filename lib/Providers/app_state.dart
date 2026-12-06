@@ -7,6 +7,7 @@ import '../Services/api_exception.dart';
 import '../Services/auth_storage.dart';
 import '../Services/mobile_auth_api.dart';
 import '../Services/profile_api.dart';
+import 'job_tracker_provider.dart';
 import '../Services/push_router.dart';
 import '../Services/push_service.dart';
 import '../Services/social_api.dart';
@@ -116,7 +117,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> ajouterMatiere(String nom) async {
     final n = nom.trim();
-    if (n.isEmpty || matieres.any((m) => m.toLowerCase() == n.toLowerCase())) return;
+    if (n.isEmpty || matieres.any((m) => m.toLowerCase() == n.toLowerCase())) {
+      return;
+    }
     _matieresPerso = [...matieres, n];
     notifyListeners();
     await _sauverMatieres();
@@ -208,6 +211,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_cleConnecte, false);
+    await SuiviJobsProvider.purgerStockage();
     await AuthStorage.vider();
   }
 

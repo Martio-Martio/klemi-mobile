@@ -1,0 +1,152 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:klemi/Configuration/app_theme.dart';
+import 'package:klemi/Providers/job_tracker_provider.dart';
+import 'package:klemi/Services/creation_api.dart';
+import 'package:klemi/Widgets/job_processing_tracker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  SuiviJobsProvider provider(
+    Future<StatutJob> Function(ReferenceJob job) statut,
+  ) {
+    final suivi = SuiviJobsProvider(
+      recupererStatut: statut,
+      intervalle: const Duration(days: 1),
+    );
+    addTearDown(suivi.dispose);
+    return suivi;
+  }
+
+  JobCreation creation(String id, TypeCreation type) => JobCreation(
+    jobId: id,
+    type: type,
+    source: const SourceTexte('cours'),
+    titre: 'Contenu $id',
+  );
+
+  Future<void> afficher(
+    WidgetTester tester,
+    SuiviJobsProvider suivi, {
+    Future<void> Function(JobSuivi job)? onOuvrir,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.theme(),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: JobProcessingTracker(suivi: suivi, onOuvrir: onOuvrir),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets('aucun job ne rend aucune carte', (tester) async {
+    final suivi = provider((_) async => const StatutJob(etat: 'active'));
+    await afficher(tester, suivi);
+    expect(find.byType(Card), findsNothing);
+  });
+
+  testWidgets('la carte réduite puis développée présente plusieurs jobs', (
+    tester,
+  ) async {
+    final suivi = provider(
+      (_) async => const StatutJob(
+        etat: 'active',
+        pourcentage: 40,
+        message: 'Analyse du cours',
+      ),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-1', TypeCreation.quiz));
+    await suivi.ajouter(creation('fiche-1', TypeCreation.fiche));
+    await afficher(tester, suivi);
+
+    expect(find.text('2 générations en cours'), findsOneWidget);
+    expect(find.text('Contenu quiz-1'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+
+    expect(find.text('Suivi des générations'), findsOneWidget);
+    expect(find.text('Contenu quiz-1'), findsOneWidget);
+    expect(find.text('Contenu fiche-1'), findsOneWidget);
+    expect(find.text('40 %'), findsNWidgets(2));
+    expect(find.text('Analyse du cours'), findsNWidgets(2));
+  });
+
+  testWidgets('un succès peut ouvrir le contenu et être masqué', (
+    tester,
+  ) async {
+    final suivi = provider(
+      (_) async => const StatutJob(etat: 'completed', contenuId: 'quiz-cree'),
+    );
+    final ouvertures = <String>[];
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-1', TypeCreation.quiz));
+    await afficher(
+      tester,
+      suivi,
+      onOuvrir: (job) async => ouvertures.add(job.contenuId!),
+    );
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+
+    expect(find.text('Génération terminée'), findsOneWidget);
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pump();
+    expect(ouvertures, ['quiz-cree']);
+
+    await tester.tap(find.byKey(const Key('fermer-quiz-1')));
+    await tester.pump();
+    expect(suivi.jobs, isEmpty);
+    expect(find.byType(Card), findsNothing);
+  });
+
+  testWidgets('un échec terminal affiche son erreur et peut être fermé', (
+    tester,
+  ) async {
+    final suivi = provider(
+      (_) async =>
+          const StatutJob(etat: 'failed', erreur: 'Génération indisponible'),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('podcast-1', TypeCreation.podcast));
+    await afficher(tester, suivi);
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+
+    expect(find.text('Génération indisponible'), findsOneWidget);
+    expect(find.text('Ouvrir'), findsNothing);
+    await tester.tap(find.byKey(const Key('fermer-podcast-1')));
+    await tester.pump();
+    expect(suivi.jobs, isEmpty);
+  });
+
+  testWidgets('la liste reste sans overflow sur un petit écran', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final suivi = provider(
+      (_) async => const StatutJob(etat: 'active', pourcentage: 10),
+    );
+    await suivi.demarrer();
+    for (var i = 0; i < 8; i++) {
+      await suivi.ajouter(creation('job-$i', TypeCreation.values[i % 3]));
+    }
+    await afficher(tester, suivi);
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ListView), findsOneWidget);
+  });
+}

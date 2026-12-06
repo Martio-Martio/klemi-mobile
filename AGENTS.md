@@ -26,10 +26,11 @@ flutter pub run flutter_launcher_icons                 # regenerate app icons fr
 ### Entry point and shell
 - `lib/main.dart` locks orientation to portrait, configures `EasyLoading`, and wraps the app in a single `ChangeNotifierProvider<AppState>` before `MaterialApp`.
 - `lib/splash_screen.dart` triggers `AppState.charger()` (load persisted session) then routes to either `ConnexionPage` (not logged in) or `AppShell` (logged in).
-- `lib/Pages/app_shell.dart` is the authenticated shell: a bottom tab bar (`BarreNavigation`) with 5 slots — Feed · Explorer · Créer · Biblio · Profil — rendered inside an `IndexedStack` so tab state is preserved. The shell also owns a `ValueNotifier<ContenuResume?>` so Explorer can deep-link a piece of content into the Feed tab via `_ouvrirDansFeed`.
+- `lib/Pages/app_shell.dart` is the authenticated shell: a bottom tab bar (`BarreNavigation`) with 5 slots — Feed · Explorer · Créer · Biblio · Profil — rendered inside an `IndexedStack` so tab state is preserved. The shell also owns a `ValueNotifier<ContenuResume?>` so Explorer can deep-link a piece of content into the Feed tab via `_ouvrirDansFeed`, plus the global `JobProcessingTracker` that follows asynchronous creations across tabs.
 
 ### State
 - Single global store: `lib/Providers/app_state.dart` (`AppState extends ChangeNotifier`), consumed via `provider`. It persists a small subset to `SharedPreferences`: language id (`langue`), auth flag (`connecte`), study level (`niveau`), and the custom subjects list (`matieres`). The rest (points, streak, forfait, generations left, follows) lives in memory for the demo and is expected to come from the API later.
+- `lib/Providers/job_tracker_provider.dart` (`SuiviJobsProvider`) is owned by `AppShell` for asynchronous quiz/fiche/podcast creations. It polls `CreationApi.statutJob`, persists only lightweight job descriptors in `SharedPreferences` (never source text, URLs or file paths), restores active jobs on startup and purges them on logout. `lib/Widgets/job_processing_tracker.dart` renders the collapsible global indicator.
 - Two separate "niveau" concepts coexist on `AppState` and must not be conflated:
   - `niveau` (int) + `nomNiveau` / `pointsNiveauSuivant` → gamification tier.
   - `niveauEtudes` (`NiveauEtudes` enum from `Configuration/matieres.dart`) → school level (primaire, college, lycee, superieur, formation). This drives the default `matieres` list.

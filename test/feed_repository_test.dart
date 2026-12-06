@@ -6,25 +6,26 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:klemi/Configuration/api_client.dart';
+import 'package:klemi/Models/feed_item.dart';
 import 'package:klemi/Repositories/feed_repository.dart';
 import 'package:klemi/Services/mobile_feed_api.dart';
 
 Map<String, dynamic> _quizJson(String id) => {
-      'id': id,
-      'type': 'quiz',
-      'titre': 'Q $id',
-      'langue': 'fr',
-      'auteur': {'pseudo': 'p', 'etablissement': 'e', 'initiales': 'i'},
-      'legende': '',
-      'hashtags': [],
-      'likes': 0,
-      'matiere': 'Maths',
-      'numero': 1,
-      'total': 1,
-      'reponses': ['a', 'b'],
-      'bonneReponse': 0,
-      'explication': 'ok',
-    };
+  'id': id,
+  'type': 'quiz',
+  'titre': 'Q $id',
+  'langue': 'fr',
+  'auteur': {'pseudo': 'p', 'etablissement': 'e', 'initiales': 'i'},
+  'legende': '',
+  'hashtags': [],
+  'likes': 0,
+  'matiere': 'Maths',
+  'numero': 1,
+  'total': 1,
+  'reponses': ['a', 'b'],
+  'bonneReponse': 0,
+  'explication': 'ok',
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -41,12 +42,14 @@ void main() {
         headers: {'content-type': 'application/json; charset=utf-8'},
       );
     });
-    return MobileFeedApi(ApiClient(
-      baseUrl: 'https://exemple.test/api',
-      resoudreLangue: () => 'fr',
-      resoudreToken: () async => null,
-      client: mock,
-    ));
+    return MobileFeedApi(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => null,
+        client: mock,
+      ),
+    );
   }
 
   test('amorcer charge la première page et met en cache', () async {
@@ -54,7 +57,7 @@ void main() {
       {
         'items': [_quizJson('a'), _quizJson('b')],
         'nextCursor': 'c-1',
-      }
+      },
     ]);
     final repo = FeedRepository(api: api, utiliserMock: false);
 
@@ -89,7 +92,10 @@ void main() {
 
   test('invaliderTout vide le cache et notifie', () async {
     final api = apiAvecPages([
-      {'items': [_quizJson('a')], 'nextCursor': null},
+      {
+        'items': [_quizJson('a')],
+        'nextCursor': null,
+      },
     ]);
     final repo = FeedRepository(api: api, utiliserMock: false);
     await repo.amorcer(TabFeed.pourToi);
@@ -125,7 +131,12 @@ void main() {
       if (i == 1) {
         // amorce
         return http.Response.bytes(
-          utf8.encode(jsonEncode({'items': [_quizJson('x')], 'nextCursor': null})),
+          utf8.encode(
+            jsonEncode({
+              'items': [_quizJson('x')],
+              'nextCursor': null,
+            }),
+          ),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
@@ -138,12 +149,14 @@ void main() {
         headers: {'content-type': 'application/json; charset=utf-8'},
       );
     });
-    final api = MobileFeedApi(ApiClient(
-      baseUrl: 'https://exemple.test/api',
-      resoudreLangue: () => 'fr',
-      resoudreToken: () async => null,
-      client: mock,
-    ));
+    final api = MobileFeedApi(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => null,
+        client: mock,
+      ),
+    );
     final repo = FeedRepository(api: api, utiliserMock: false);
     await repo.amorcer(TabFeed.pourToi);
     final res = await repo.assurerContenu('nouveau');
@@ -160,19 +173,29 @@ void main() {
       i++;
       if (i == 1) {
         return http.Response.bytes(
-          utf8.encode(jsonEncode({'items': [_quizJson('x')], 'nextCursor': null})),
+          utf8.encode(
+            jsonEncode({
+              'items': [_quizJson('x')],
+              'nextCursor': null,
+            }),
+          ),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }
-      return http.Response(jsonEncode({'statusCode': 404, 'message': 'absent'}), 404);
+      return http.Response(
+        jsonEncode({'statusCode': 404, 'message': 'absent'}),
+        404,
+      );
     });
-    final api = MobileFeedApi(ApiClient(
-      baseUrl: 'https://exemple.test/api',
-      resoudreLangue: () => 'fr',
-      resoudreToken: () async => null,
-      client: mock,
-    ));
+    final api = MobileFeedApi(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => null,
+        client: mock,
+      ),
+    );
     final repo = FeedRepository(api: api, utiliserMock: false);
     await repo.amorcer(TabFeed.pourToi);
     final res = await repo.assurerContenu('disparu');
@@ -181,10 +204,26 @@ void main() {
     expect(repo.etat(TabFeed.pourToi).items.length, 1);
   });
 
+  test('insererContenu ajoute un item connu une seule fois', () async {
+    final repo = FeedRepository(api: apiAvecPages([]), utiliserMock: false);
+    final item = feedItemDepuisJson(_quizJson('nouveau'));
+
+    repo.insererContenu(item);
+    repo.insererContenu(item);
+
+    expect(repo.etat(TabFeed.pourToi).items.map((i) => i.id), ['nouveau']);
+  });
+
   test('rafraichir recharge depuis zéro', () async {
     final api = apiAvecPages([
-      {'items': [_quizJson('a')], 'nextCursor': null},
-      {'items': [_quizJson('b'), _quizJson('c')], 'nextCursor': null},
+      {
+        'items': [_quizJson('a')],
+        'nextCursor': null,
+      },
+      {
+        'items': [_quizJson('b'), _quizJson('c')],
+        'nextCursor': null,
+      },
     ]);
     final repo = FeedRepository(api: api, utiliserMock: false);
     await repo.amorcer(TabFeed.pourToi);

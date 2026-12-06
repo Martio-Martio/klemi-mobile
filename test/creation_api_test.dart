@@ -548,6 +548,28 @@ void main() {
       },
     );
 
+    for (final cas in [('PENDING', 0), ('SCRIPT', 30), ('AUDIO', 70)]) {
+      test('podcast ${cas.$1} expose une progression parlante', () async {
+        final api = CreationApi(
+          clientAvecReponse(
+            (_) => http.Response(jsonEncode({'statut': cas.$1}), 200),
+          ),
+        );
+
+        final statut = await api.statutJob(
+          const ReferenceJob(
+            jobId: 'p-1',
+            type: TypeCreation.podcast,
+            sourceType: TypeSourceCreation.fichier,
+            titre: 'Podcast',
+          ),
+        );
+
+        expect(statut.pourcentage, cas.$2);
+        expect(statut.actif, isTrue);
+      });
+    }
+
     test('quiz YouTube utilise sa route de suivi dédiée', () async {
       final api = CreationApi(
         clientAvecReponse((r) {
@@ -571,6 +593,60 @@ void main() {
       expect(statut.etat, 'active');
       expect(statut.termine, isFalse);
     });
+
+    test(
+      'une fiche images restaurée suit sa route sans reconstruire de fichier',
+      () async {
+        final api = CreationApi(
+          clientAvecReponse((r) {
+            expect(r.url.path, '/api/revision-images/job/f-restauree');
+            return http.Response(
+              jsonEncode({
+                'status': 'DONE',
+                'progress': 120,
+                'result': {'ficheRevisionId': 'fiche-restauree'},
+              }),
+              200,
+            );
+          }),
+        );
+
+        final statut = await api.statutJob(
+          const ReferenceJob(
+            jobId: 'f-restauree',
+            type: TypeCreation.fiche,
+            sourceType: TypeSourceCreation.images,
+            titre: 'Fiche restaurée',
+          ),
+        );
+
+        expect(statut.termine, isTrue);
+        expect(statut.pourcentage, 100);
+      },
+    );
+
+    test(
+      'une réponse sans état est refusée au lieu de simuler pending',
+      () async {
+        final api = CreationApi(
+          clientAvecReponse(
+            (_) => http.Response(jsonEncode({'progress': 20}), 200),
+          ),
+        );
+
+        await expectLater(
+          () => api.statutJob(
+            const ReferenceJob(
+              jobId: 'q-invalide',
+              type: TypeCreation.quiz,
+              sourceType: TypeSourceCreation.texte,
+              titre: 'Quiz',
+            ),
+          ),
+          throwsA(isA<FormatException>()),
+        );
+      },
+    );
   });
 
   group('CreationApi — erreurs backend', () {

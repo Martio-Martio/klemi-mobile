@@ -246,6 +246,7 @@ void main() {
     WidgetTester tester, {
     Future<File?> Function(List<String> extensionsAutorisees)? selecteurFichier,
     ImagePicker? imagePicker,
+    void Function(JobCreation job)? onJobCree,
   }) async {
     final genere = Completer<void>();
     await tester.binding.setSurfaceSize(const Size(402, 900));
@@ -262,6 +263,7 @@ void main() {
               selecteurFichier: selecteurFichier,
               imagePicker: imagePicker,
               onGenere: genere.complete,
+              onJobCree: onJobCree,
             ),
           ),
         ),
@@ -429,6 +431,22 @@ void main() {
       },
     );
   }
+
+  testWidgets('le job créé est transmis au suivi global avant le retour', (
+    tester,
+  ) async {
+    final jobs = <JobCreation>[];
+    final genere = await afficher(tester, onJobCree: jobs.add);
+    await choisirSource(tester, 'Texte');
+    await tester.enterText(find.byType(TextField), 'Histoire du Mali');
+
+    await soumettre(tester, 'Générer le quiz', genere);
+
+    expect(jobs, hasLength(1));
+    expect(jobs.single.jobId, 'job-test');
+    expect(jobs.single.type, TypeCreation.quiz);
+    expect(find.textContaining('suivi'), findsOneWidget);
+  });
 
   testWidgets('Texte vide ne lance aucune génération', (tester) async {
     await afficher(tester);

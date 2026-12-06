@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../Models/feed_item.dart';
 import '../Models/social.dart';
 import '../Providers/app_state.dart';
+import '../Providers/job_tracker_provider.dart';
 import '../Repositories/feed_repository.dart';
+import '../Services/mobile_feed_api.dart';
 import '../Services/push_router.dart';
 import '../Widgets/barre_navigation.dart';
+import '../Widgets/job_processing_tracker.dart';
 import 'Creer/creer_page.dart';
 import 'Explorer/explorer_page.dart';
 import 'Feed/feed_page.dart';
@@ -14,7 +20,8 @@ import 'Social/commentaires_sheet.dart';
 
 /// Coque de l'application connectée : barre du bas à 5 onglets.
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  final SuiviJobsProvider? suiviJobs;
+  const AppShell({super.key, this.suiviJobs});
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -24,6 +31,15 @@ class _AppShellState extends State<AppShell> {
   OngletApp _onglet = OngletApp.feed;
   final _ouverture = ValueNotifier<ContenuResume?>(null);
   AppState? _etatEcoute;
+  late final SuiviJobsProvider _suivi;
+
+  @override
+  void initState() {
+    super.initState();
+    _suivi = widget.suiviJobs ?? SuiviJobsProvider();
+    _suivi.onComplete = _surCompletion;
+    unawaited(_suivi.demarrer());
+  }
 
   @override
   void didChangeDependencies() {
@@ -44,8 +60,67 @@ class _AppShellState extends State<AppShell> {
   @override
   void dispose() {
     _etatEcoute?.intentPush.removeListener(_consommerIntent);
+    _suivi.onComplete = null;
+    _suivi.dispose();
     _ouverture.dispose();
     super.dispose();
+  }
+
+  void _surCompletion(JobSuivi job) {
+    unawaited(_actualiserApresCompletion(job));
+  }
+
+  Future<void> _actualiserApresCompletion(JobSuivi job) async {
+    final repo = FeedRepository.instance;
+    final etat = _etatEcoute;
+    try {
+      await repo.rafraichir(
+        TabFeed.pourToi,
+        lang: etat?.langue.id,
+        langAudio: etat?.langueAudio.id,
+      );
+    } catch (_) {
+      // Le statut de succès reste disponible et le contenu peut être rouvert.
+    }
+    final item = job.item;
+    if (item != null && mounted) {
+      repo.insererContenu(item);
+    }
+  }
+
+  Future<void> _ouvrirJob(JobSuivi job) async {
+    if (mounted) setState(() => _onglet = OngletApp.feed);
+    final repo = FeedRepository.instance;
+    var item = job.item;
+    if (item != null) {
+      repo.insererContenu(item);
+    } else {
+      final id = job.contenuId;
+      if (id != null) item = await repo.assurerContenu(id);
+    }
+    if (!mounted) return;
+    if (item == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Le contenu n’est pas encore disponible. Réessaie dans un instant.',
+          ),
+        ),
+      );
+      return;
+    }
+    _ouvrirItem(item);
+  }
+
+  void _ouvrirItem(FeedItem item, {String createurId = ''}) {
+    _ouverture.value = ContenuResume(
+      id: item.id,
+      type: item.type,
+      titre: item.titre,
+      meta: '',
+      createurId: createurId,
+      publieLe: DateTime.now(),
+    );
   }
 
   /// Traite un intent de deep-link push posé par `MyApp._surMessageTappe`.
@@ -54,7 +129,8 @@ class _AppShellState extends State<AppShell> {
     if (etat == null) return;
     final decision = etat.intentPush.value;
     if (decision == null) return;
-    etat.intentPush.value = null; // consomme AVANT l'appel async pour éviter la double-exécution
+    etat.intentPush.value =
+        null; // consomme AVANT l'appel async pour éviter la double-exécution
 
     final id = decision.contentId;
     if (id == null) return;
@@ -68,17 +144,8 @@ class _AppShellState extends State<AppShell> {
     final item = await FeedRepository.instance.assurerContenu(id);
     if (!mounted || item == null) return;
 
-    // 3) Déclenche le scroll vers l'item depuis `FeedPage.ouvrir`. On utilise
-    // un `ContenuResume` minimal construit depuis le FeedItem — le champ
-    // `titre` est le pivot utilisé par `FeedPage.ouvrir.indexWhere`.
-    _ouverture.value = ContenuResume(
-      id: item.id,
-      type: item.type,
-      titre: item.titre,
-      meta: '',
-      createurId: decision.creatorId ?? '',
-      publieLe: DateTime.now(),
-    );
+    // 3) Déclenche le scroll vers l'item depuis `FeedPage.ouvrir`.
+    _ouvrirItem(item, createurId: decision.creatorId ?? '');
 
     // 4) Si la destination demande les commentaires, ouvrir la sheet
     // par-dessus. On passe `contentId` pour que `commentaires_sheet` fetch
@@ -100,14 +167,27 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _onglet.index,
+      body: Stack(
         children: [
-          SafeArea(bottom: false, child: FeedPage(ouverture: _ouverture)),
-          ExplorerPage(onOuvrir: _ouvrirDansFeed),
-          CreerPage(onGenere: () => setState(() => _onglet = OngletApp.feed)),
-          const ProfilPage(ouvrirBiblio: true),
-          const ProfilPage(),
+          IndexedStack(
+            index: _onglet.index,
+            children: [
+              SafeArea(bottom: false, child: FeedPage(ouverture: _ouverture)),
+              ExplorerPage(onOuvrir: _ouvrirDansFeed),
+              CreerPage(
+                onJobCree: (job) => unawaited(_suivi.ajouter(job)),
+                onGenere: () => setState(() => _onglet = OngletApp.feed),
+              ),
+              const ProfilPage(ouvrirBiblio: true),
+              const ProfilPage(),
+            ],
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: JobProcessingTracker(suivi: _suivi, onOuvrir: _ouvrirJob),
+          ),
         ],
       ),
       bottomNavigationBar: BarreNavigation(

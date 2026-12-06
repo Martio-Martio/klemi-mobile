@@ -128,6 +128,15 @@ class FeedRepository extends ChangeNotifier {
     }
   }
 
+  void insererContenu(FeedItem item) {
+    final courant = etat(TabFeed.pourToi);
+    _etats[TabFeed.pourToi] = courant.copier(
+      items: [item, ...courant.items.where((courant) => courant.id != item.id)],
+    );
+    notifyListeners();
+    unawaited(_ecrireCache(TabFeed.pourToi, etat(TabFeed.pourToi).items));
+  }
+
   /// Invalide le cache pour tous les onglets — à appeler quand la langue
   /// de lecture ou d'écoute change.
   void invaliderTout() {

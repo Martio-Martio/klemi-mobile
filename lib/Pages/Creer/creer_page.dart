@@ -23,13 +23,15 @@ typedef SelecteurFichier =
 
 /// 3.1 · Créer un contenu : type, source, langue effective, options, génération.
 class CreerPage extends StatefulWidget {
-  final VoidCallback? onGenere; // retour au feed après génération
+  final VoidCallback? onGenere;
+  final void Function(JobCreation job)? onJobCree;
   final CreationApi? api; // injectable pour tests
   final SelecteurFichier? selecteurFichier;
   final ImagePicker? imagePicker;
   const CreerPage({
     super.key,
     this.onGenere,
+    this.onJobCree,
     this.api,
     this.selecteurFichier,
     this.imagePicker,
@@ -608,7 +610,7 @@ class _CreerPageState extends State<CreerPage> {
     // l'API (sinon 400 UNSUPPORTED_LANGUAGE ou 400 PODCAST_IMAGES_NON_SUPPORTE).
     if (_type == TypeContenu.podcast && _source == 'photo') {
       _snack(
-        'Les podcasts ne se génèrent pas depuis des photos — choisis texte, fichier ou YouTube.',
+        'Les podcasts ne se génèrent pas depuis des photos — choisis texte ou fichier.',
       );
       return;
     }
@@ -661,8 +663,15 @@ class _CreerPageState extends State<CreerPage> {
       final job = await _lancerGeneration(langue, options);
       if (!mounted) return;
       EasyLoading.dismiss();
+      if (job.jobId.trim().isEmpty) {
+        throw const ApiException(
+          statusCode: 500,
+          message: 'Le serveur n’a pas renvoyé d’identifiant de traitement.',
+        );
+      }
+      widget.onJobCree?.call(job);
       _snack(
-        'Lancée. ID job : ${job.jobId}. Elle apparaîtra dans ton feed sous peu.',
+        'Génération lancée. Suis sa progression dans le suivi des traitements.',
       );
       widget.onGenere?.call();
     } on ApiException catch (e) {

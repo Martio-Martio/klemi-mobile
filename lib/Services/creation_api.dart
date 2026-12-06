@@ -10,6 +10,28 @@ import 'api_exception.dart';
 
 enum TypeCreation { quiz, fiche, podcast }
 
+enum TypeSourceCreation { fichier, texte, images, youtube }
+
+class ReferenceJob {
+  final String jobId;
+  final TypeCreation type;
+  final TypeSourceCreation? _sourceType;
+  final String titre;
+
+  const ReferenceJob({
+    required this.jobId,
+    required this.type,
+    TypeSourceCreation? sourceType,
+    required this.titre,
+  }) : _sourceType = sourceType;
+
+  TypeSourceCreation get sourceType {
+    final source = _sourceType;
+    if (source == null) throw StateError('Source du job non définie.');
+    return source;
+  }
+}
+
 sealed class SourceCreation {
   const SourceCreation();
 }
@@ -52,20 +74,25 @@ class OptionsCreation {
   });
 }
 
-class JobCreation {
-  final String jobId;
-  final TypeCreation type;
+class JobCreation extends ReferenceJob {
   final SourceCreation source;
-  final String titre;
   final FeedItem? itemImmediat;
 
   const JobCreation({
-    required this.jobId,
-    required this.type,
+    required super.jobId,
+    required super.type,
     required this.source,
-    required this.titre,
+    required super.titre,
     this.itemImmediat,
   });
+
+  @override
+  TypeSourceCreation get sourceType => switch (source) {
+    SourceFichier() => TypeSourceCreation.fichier,
+    SourceTexte() => TypeSourceCreation.texte,
+    SourceImages() => TypeSourceCreation.images,
+    SourceYoutube() => TypeSourceCreation.youtube,
+  };
 }
 
 class StatutJob {
@@ -91,6 +118,7 @@ class StatutJob {
   }
 
   bool get echoue => etat.toLowerCase() == 'failed';
+  bool get actif => !termine && !echoue;
 }
 
 /// Wrapper des endpoints de génération et de leurs traitements asynchrones.
@@ -304,15 +332,15 @@ class CreationApi {
 
   // ─── Suivi des traitements ─────────────────────────────────────────────
 
-  Future<StatutJob> statutJob(JobCreation job) async {
+  Future<StatutJob> statutJob(ReferenceJob job) async {
     final Map<String, dynamic> reponse;
     switch (job.type) {
       case TypeCreation.podcast:
         reponse =
             await _client.get('/podcasts/${job.jobId}') as Map<String, dynamic>;
       case TypeCreation.quiz:
-        reponse = switch (job.source) {
-          SourceYoutube() =>
+        reponse = switch (job.sourceType) {
+          TypeSourceCreation.youtube =>
             await _client.get('/files/youtube-qcm/job-status/${job.jobId}')
                 as Map<String, dynamic>,
           _ =>
@@ -320,11 +348,11 @@ class CreationApi {
                 as Map<String, dynamic>,
         };
       case TypeCreation.fiche:
-        reponse = switch (job.source) {
-          SourceYoutube() =>
+        reponse = switch (job.sourceType) {
+          TypeSourceCreation.youtube =>
             await _client.get('/youtube-fiche-revision/job-status/${job.jobId}')
                 as Map<String, dynamic>,
-          SourceImages() =>
+          TypeSourceCreation.images =>
             await _client.get('/revision-images/job/${job.jobId}')
                 as Map<String, dynamic>,
           _ =>
@@ -336,12 +364,11 @@ class CreationApi {
         };
     }
 
-    final etat =
-        (reponse['status'] ??
-                reponse['state'] ??
-                reponse['statut'] ??
-                'pending')
-            .toString();
+    final etatBrut = reponse['status'] ?? reponse['state'] ?? reponse['statut'];
+    if (etatBrut == null || etatBrut.toString().trim().isEmpty) {
+      throw const FormatException('Réponse de suivi sans état.');
+    }
+    final etat = etatBrut.toString();
     final resultat = reponse['result'] is Map<String, dynamic>
         ? reponse['result'] as Map<String, dynamic>
         : null;
@@ -354,11 +381,18 @@ class CreationApi {
       contenuId = await _retrouverIdFiche(job.titre);
     }
 
+    final progressionDefaut = job.type == TypeCreation.podcast
+        ? switch (etat.toUpperCase()) {
+            'SCRIPT' => 30,
+            'AUDIO' => 70,
+            'COMPLETED' || 'DONE' => 100,
+            _ => 0,
+          }
+        : 0;
     return StatutJob(
       etat: etat,
-      pourcentage:
-          (reponse['progress'] as num?)?.toInt() ??
-          (job.type == TypeCreation.podcast && termine ? 100 : 0),
+      pourcentage: ((reponse['progress'] as num?)?.toInt() ?? progressionDefaut)
+          .clamp(0, 100),
       message: (reponse['message'] ?? reponse['step']) as String?,
       item: reponse['item'] is Map<String, dynamic>
           ? feedItemDepuisJson(reponse['item'] as Map<String, dynamic>)
