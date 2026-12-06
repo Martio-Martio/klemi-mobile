@@ -340,7 +340,10 @@ class AppState extends ChangeNotifier {
         (l) => l.id == idLangue,
         orElse: () => _langue,
       );
-      if (estLangueLecture(trouve)) _langue = trouve;
+      if (estLangueLecture(trouve)) {
+        _langue = trouve;
+        if (estLangueLecture(_langueInterface)) _langueInterface = trouve;
+      }
     }
     final idAudio = profil['langueAudio'] as String?;
     if (idAudio != null) {
