@@ -24,6 +24,14 @@ void main() {
     return suivi;
   }
 
+  _SuiviJobsProviderCompteur providerCompteur(
+    Future<StatutJob> Function(ReferenceJob job) statut,
+  ) {
+    final suivi = _SuiviJobsProviderCompteur(statut);
+    addTearDown(suivi.dispose);
+    return suivi;
+  }
+
   JobCreation creation(String id, TypeCreation type) => JobCreation(
     jobId: id,
     type: type,
@@ -189,6 +197,117 @@ void main() {
     expect(stockes, isEmpty);
   });
 
+  testWidgets('un succès expire sans retirer un job actif', (tester) async {
+    final suivi = provider(
+      (job) async => job.jobId == 'quiz-actif'
+          ? const StatutJob(etat: 'active', pourcentage: 40)
+          : const StatutJob(etat: 'completed', contenuId: 'fiche-cree'),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-actif', TypeCreation.quiz));
+    await suivi.ajouter(creation('fiche-terminee', TypeCreation.fiche));
+    await afficher(tester, suivi);
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+
+    expect(find.text('Contenu quiz-actif'), findsOneWidget);
+    expect(find.text('Contenu fiche-terminee'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    await tester.pump();
+
+    expect(suivi.jobs, hasLength(1));
+    expect(suivi.jobs.single.jobId, 'quiz-actif');
+    expect(suivi.jobs.single.actif, isTrue);
+    expect(find.byType(Card), findsOneWidget);
+    expect(find.text('Contenu quiz-actif'), findsOneWidget);
+    expect(find.text('Contenu fiche-terminee'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    final stockes =
+        jsonDecode(prefs.getString(SuiviJobsProvider.cleStockage) ?? '[]')
+            as List<dynamic>;
+    expect(stockes, hasLength(1));
+    expect(stockes.single['jobId'], 'quiz-actif');
+    expect(stockes.single['etat'], 'active');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('plusieurs rebuilds conservent une seule expiration', (
+    tester,
+  ) async {
+    final suivi = providerCompteur(
+      (_) async => const StatutJob(etat: 'completed', contenuId: 'quiz-cree'),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-1', TypeCreation.quiz));
+    await afficher(tester, suivi);
+
+    for (var i = 0; i < 3; i++) {
+      suivi.notifyListeners();
+      await tester.pump(const Duration(seconds: 1));
+      expect(suivi.retraits, 0);
+      expect(find.text('Génération terminée'), findsOneWidget);
+    }
+    suivi.notifyListeners();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump();
+
+    expect(suivi.retraits, 1);
+    expect(suivi.jobs, isEmpty);
+    expect(find.byType(Card), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    expect(suivi.retraits, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fermer le dernier succès annule son ancienne expiration', (
+    tester,
+  ) async {
+    final suivi = providerCompteur(
+      (_) async => const StatutJob(etat: 'completed', contenuId: 'quiz-cree'),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-1', TypeCreation.quiz));
+    await afficher(tester, suivi);
+    await tester.tap(find.byKey(const Key('tracker-toggle')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('fermer-quiz-1')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(suivi.retraits, 1);
+    expect(suivi.jobs, isEmpty);
+    expect(find.byType(Card), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+
+    expect(suivi.retraits, 1);
+    expect(suivi.jobs, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('détruire le tracker annule son expiration en cours', (
+    tester,
+  ) async {
+    final suivi = providerCompteur(
+      (_) async => const StatutJob(etat: 'completed', contenuId: 'quiz-cree'),
+    );
+    await suivi.demarrer();
+    await suivi.ajouter(creation('quiz-1', TypeCreation.quiz));
+    await afficher(tester, suivi);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+
+    expect(suivi.retraits, 0);
+    expect(suivi.jobs, hasLength(1));
+    expect(suivi.jobs.single.jobId, 'quiz-1');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('un échec terminal affiche son erreur et peut être fermé', (
     tester,
   ) async {
@@ -232,4 +351,20 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(ListView), findsOneWidget);
   });
+}
+
+class _SuiviJobsProviderCompteur extends SuiviJobsProvider {
+  _SuiviJobsProviderCompteur(RecupererStatutJob recupererStatut)
+    : super(
+        recupererStatut: recupererStatut,
+        intervalle: const Duration(days: 1),
+      );
+
+  int retraits = 0;
+
+  @override
+  Future<void> retirer(String jobId) async {
+    retraits++;
+    await super.retirer(jobId);
+  }
 }
