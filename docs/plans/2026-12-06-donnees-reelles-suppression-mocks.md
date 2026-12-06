@@ -7,8 +7,8 @@
 - [x] Lot 1 — Fiabiliser les contrats existants
 - [x] Lot 2 — Feed, abonnements et social réels
 - [x] Lot 3 — Explorer et Mes cours
-- [ ] Lot 4 — Profil, bibliothèque, paramètres et forfaits
-- [ ] Lot 5 — Supprimer les comportements simulés
+- [x] Lot 4 — Profil, bibliothèque, paramètres et forfaits
+- [x] Lot 5 — Supprimer les comportements simulés
 - [ ] Lot 6 — Suppression finale et documentation
 - [ ] Vérifications globales et scénario réel de bout en bout
 
