@@ -31,15 +31,30 @@ class PageNotifications {
   });
 }
 
-/// Détails d'un créateur + ses contenus — sortie de `GET /mobile/creators/:id`.
+/// Profil créateur et état de suivi — sortie de `GET /mobile/creators/:id`.
 class CreateurAvecContenus {
   final Createur createur;
   final bool suivi;
-  final List<ContenuResume> contenus;
-  const CreateurAvecContenus({
-    required this.createur,
-    required this.suivi,
-    required this.contenus,
+  const CreateurAvecContenus({required this.createur, required this.suivi});
+}
+
+class PageSuivis {
+  final Set<String> ids;
+  final List<Createur> createurs;
+  final String? curseurSuivant;
+  const PageSuivis({
+    required this.ids,
+    required this.createurs,
+    required this.curseurSuivant,
+  });
+}
+
+class PageContenusCreateur {
+  final List<ContenuResume> items;
+  final String? curseurSuivant;
+  const PageContenusCreateur({
+    required this.items,
+    required this.curseurSuivant,
   });
 }
 
@@ -51,28 +66,34 @@ class SocialApi {
   // ─── Creators ──────────────────────────────────────────────────────────
 
   Future<CreateurAvecContenus> getCreator(String id) async {
-    final reponse = await _client.get('/mobile/creators/$id') as Map<String, dynamic>;
-    final createurBrut = reponse['createur'] is Map<String, dynamic>
-        ? reponse['createur'] as Map<String, dynamic>
-        : reponse;
-    final contenusBrut = (reponse['contenus'] as List?) ?? const [];
+    final reponse =
+        await _client.get('/mobile/creators/$id') as Map<String, dynamic>;
     return CreateurAvecContenus(
-      createur: CreateurJson.depuisJson(createurBrut),
+      createur: CreateurJson.depuisJson(reponse),
       suivi: reponse['suivi'] as bool? ?? false,
-      contenus: contenusBrut
-          .cast<Map<String, dynamic>>()
-          .map(ContenuResumeJson.depuisJson)
-          .toList(),
     );
   }
 
-  Future<List<ContenuResume>> getCreatorContenus(String id, {String? type, String? cursor}) async {
-    final reponse = await _client.get('/mobile/creators/$id/contents', query: {
-      'type': ?type,
-      'cursor': ?cursor,
-    }) as Map<String, dynamic>;
-    final items = (reponse['items'] as List?) ?? const [];
-    return items.cast<Map<String, dynamic>>().map(ContenuResumeJson.depuisJson).toList();
+  Future<PageContenusCreateur> getCreatorContenus(
+    String id, {
+    String? type,
+    String? cursor,
+    int limit = 20,
+  }) async {
+    final reponse =
+        await _client.get(
+              '/mobile/creators/$id/contents',
+              query: {'type': ?type, 'cursor': ?cursor, 'limit': limit},
+            )
+            as Map<String, dynamic>;
+    final items = ((reponse['items'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map((json) => ContenuResumeJson.depuisJson(json, createurId: id))
+        .toList();
+    return PageContenusCreateur(
+      items: items,
+      curseurSuivant: reponse['nextCursor'] as String?,
+    );
   }
 
   // ─── Follows ───────────────────────────────────────────────────────────
@@ -85,17 +106,38 @@ class SocialApi {
 
   /// Retourne les IDs des créateurs suivis par l'utilisateur courant.
   /// Pratique pour synchroniser `AppState.suivis` au startup.
-  Future<Set<String>> getFollowing({String? cursor}) async {
-    final reponse = await _client.get('/mobile/me/following', query: {
-      'cursor': ?cursor,
-    }) as Map<String, dynamic>;
+  Future<PageSuivis> getFollowingPage({String? cursor}) async {
+    final reponse =
+        await _client.get('/mobile/me/following', query: {'cursor': ?cursor})
+            as Map<String, dynamic>;
     final items = (reponse['items'] as List?) ?? const [];
-    return items
-        .cast<Map<String, dynamic>>()
-        .map((e) => (e['creatorId'] ?? e['id'] ?? '') as String)
-        .where((s) => s.isNotEmpty)
-        .toSet();
+    return PageSuivis(
+      createurs: items
+          .cast<Map<String, dynamic>>()
+          .map(
+            (json) => Createur(
+              id: json['userId'] as String? ?? '',
+              pseudo: json['pseudo'] as String? ?? '',
+              nom: json['pseudo'] as String? ?? '',
+              etablissement: '',
+              initiales: json['initiales'] as String? ?? '',
+              abonnes: 0,
+              contenus: 0,
+              bio: '',
+            ),
+          )
+          .toList(),
+      ids: items
+          .cast<Map<String, dynamic>>()
+          .map((e) => (e['userId'] ?? '') as String)
+          .where((s) => s.isNotEmpty)
+          .toSet(),
+      curseurSuivant: reponse['nextCursor'] as String?,
+    );
   }
+
+  Future<Set<String>> getFollowing({String? cursor}) async =>
+      (await getFollowingPage(cursor: cursor)).ids;
 
   // ─── Content-likes ─────────────────────────────────────────────────────
 
@@ -109,14 +151,16 @@ class SocialApi {
 
   Future<PageCommentaires> listComments(
     String contentId, {
-    TypeContenu type = TypeContenu.quiz,
+    required TypeContenu type,
     String? cursor,
     int limit = 20,
   }) async {
-    final reponse = await _client.get('/mobile/content/${type.name}/$contentId/comments', query: {
-      'limit': limit,
-      'cursor': ?cursor,
-    }) as Map<String, dynamic>;
+    final reponse =
+        await _client.get(
+              '/mobile/content/${type.name}/$contentId/comments',
+              query: {'limit': limit, 'cursor': ?cursor},
+            )
+            as Map<String, dynamic>;
     final items = ((reponse['items'] as List?) ?? const [])
         .cast<Map<String, dynamic>>()
         .map(Commentaire.depuisJson)
@@ -131,16 +175,15 @@ class SocialApi {
   Future<Commentaire> postComment(
     String contentId,
     String texte, {
-    TypeContenu type = TypeContenu.quiz,
+    required TypeContenu type,
     String? parentId,
   }) async {
-    final reponse = await _client.post(
-      '/mobile/content/${type.name}/$contentId/comments',
-      body: {
-        'texte': texte,
-        'parentId': ?parentId,
-      },
-    ) as Map<String, dynamic>;
+    final reponse =
+        await _client.post(
+              '/mobile/content/${type.name}/$contentId/comments',
+              body: {'texte': texte, 'parentId': ?parentId},
+            )
+            as Map<String, dynamic>;
     return Commentaire.depuisJson(reponse);
   }
 
@@ -149,11 +192,16 @@ class SocialApi {
 
   // ─── Notifications ─────────────────────────────────────────────────────
 
-  Future<PageNotifications> listNotifications({String? cursor, int limit = 30}) async {
-    final reponse = await _client.get('/mobile/me/notifications', query: {
-      'limit': limit,
-      'cursor': ?cursor,
-    }) as Map<String, dynamic>;
+  Future<PageNotifications> listNotifications({
+    String? cursor,
+    int limit = 30,
+  }) async {
+    final reponse =
+        await _client.get(
+              '/mobile/me/notifications',
+              query: {'limit': limit, 'cursor': ?cursor},
+            )
+            as Map<String, dynamic>;
     final items = ((reponse['items'] as List?) ?? const [])
         .cast<Map<String, dynamic>>()
         .map(NotificationApp.depuisJson)
@@ -178,8 +226,13 @@ class SocialApi {
 
   // ─── Push notifications ────────────────────────────────────────────────
 
-  Future<void> registerPushToken({required String token, required String platform}) =>
-      _client.post('/mobile/me/push-token', body: {'token': token, 'platform': platform});
+  Future<void> registerPushToken({
+    required String token,
+    required String platform,
+  }) => _client.post(
+    '/mobile/me/push-token',
+    body: {'token': token, 'platform': platform},
+  );
 
   Future<void> unregisterPushToken(String token) =>
       _client.delete('/mobile/me/push-token', body: {'token': token});

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../Configuration/langues.dart';
 import '../Configuration/matieres.dart';
+import '../Models/feed_item.dart';
 import '../Services/api_exception.dart';
 import '../Services/auth_storage.dart';
 import '../Services/mobile_auth_api.dart';
@@ -11,9 +12,9 @@ import 'job_tracker_provider.dart';
 import '../Services/push_router.dart';
 import '../Services/push_service.dart';
 import '../Services/social_api.dart';
+import '../Services/stockage_local.dart';
 
 /// État de session côté app (langue, progression, forfait).
-/// À brancher sur l'API : les valeurs sont initialisées en local pour la démo.
 class AppState extends ChangeNotifier {
   static const _cleLangue = 'langue';
   static const _cleLangueAudio = 'langueAudio';
@@ -46,20 +47,28 @@ class AppState extends ChangeNotifier {
   /// les écrans qui dépendent d'une feature doivent tolérer l'absence.
   Map<String, dynamic> features = const {};
 
-  int points = 1240;
-  int serieJours = 5;
-  int niveau = 4;
-  String nomNiveau = 'Griot en herbe';
-  int pointsNiveauSuivant = 1500;
-  int generationsRestantes = 2;
-  String forfait = 'Gratuit';
+  bool profilCharge = false;
+  int points = 0;
+  int serieJours = 0;
+  int niveau = 0;
+  String nomNiveau = '';
+  int pointsNiveauSuivant = 0;
+  Map<TypeContenu, QuotaRessource> quotasGeneration = {};
+  String forfait = '';
+  String nom = '';
+  String telephone = '';
 
-  int bonnesReponsesSerie = 8;
-  int questionsSerie = 10;
+  String get initiales {
+    final parties = nom.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+    return parties.take(2).map((p) => p[0].toUpperCase()).join();
+  }
+
+  int bonnesReponsesSerie = 0;
+  int questionsSerie = 0;
 
   // Abonnements (ids de créateurs suivis). Mutable pour permettre la
   // synchronisation depuis GET /mobile/me/following au login (Phase 5).
-  Set<String> suivis = {'kone', 'klemi', 'diallo'};
+  Set<String> suivis = {};
 
   // Préférences (écran Paramètres)
   bool notifStreak = true;
@@ -67,10 +76,10 @@ class AppState extends ChangeNotifier {
   bool notifResultats = true;
   bool telechargerWifiSeulement = true;
   bool lectureAutoPodcast = true;
-  int stockageHorsLigneMo = 142;
+  int stockageHorsLigneMo = 0;
 
-  /// Notifications non lues — mis à jour par le centre de notifs ou via SSE
-  /// quand le badge décrémente temps réel (plan Phase 5).
+  /// Notifications non lues synchronisées depuis les endpoints HTTP et mises
+  /// à jour par le centre de notifications.
   int notificationsNonLues = 0;
 
   /// Intent de deep-link push en attente — déposé par `MyApp._surMessageTappe`
@@ -89,8 +98,8 @@ class AppState extends ChangeNotifier {
   static const _cleNiveau = 'niveau';
   static const _cleMatieres = 'matieres';
   NiveauEtudes _niveau = NiveauEtudes.college;
-  String classe = '3e';
-  String etablissement = 'Lycée Askia, Bamako';
+  String classe = '';
+  String etablissement = '';
   List<String>? _matieresPerso; // null = liste par défaut du niveau
 
   Langue get langue => _langue;
@@ -98,15 +107,20 @@ class AppState extends ChangeNotifier {
   Langue get langueInterface => _langueInterface;
   bool get connecte => _connecte;
   String? get accessToken => _accessToken;
+
   /// Niveau d'études (collège, lycée…). Distinct de [niveau], le palier de progression.
   NiveauEtudes get niveauEtudes => _niveau;
 
   /// Matières de l'utilisateur : celles qu'il a personnalisées, sinon la
   /// liste par défaut de son niveau.
-  List<String> get matieres =>
-      List.unmodifiable(_matieresPerso ?? matieresParDefaut[_niveau] ?? const []);
+  List<String> get matieres => List.unmodifiable(
+    _matieresPerso ?? matieresParDefaut[_niveau] ?? const [],
+  );
 
-  Future<void> choisirNiveau(NiveauEtudes n, {bool reinitialiserMatieres = true}) async {
+  Future<void> choisirNiveau(
+    NiveauEtudes n, {
+    bool reinitialiserMatieres = true,
+  }) async {
     _niveau = n;
     if (reinitialiserMatieres) _matieresPerso = null;
     notifyListeners();
@@ -145,7 +159,7 @@ class AppState extends ChangeNotifier {
 
   bool suit(String createurId) => suivis.contains(createurId);
 
-  /// Toggle local — utilisé pour un rollback UI ou en mode mock.
+  /// Toggle local utilisé pour l'optimisme UI et son rollback.
   /// Les appels serveur (`SocialApi.follow` / `unfollow`) sont déclenchés
   /// côté `ProfilCreateurPage` avec un pattern optimiste.
   void basculerSuivi(String createurId) {
@@ -158,6 +172,27 @@ class AppState extends ChangeNotifier {
   void definirSuivis(Set<String> ids) {
     suivis = {...ids};
     notifyListeners();
+  }
+
+  void definirSuivi(String createurId, bool suivi) {
+    if (suivi) {
+      suivis.add(createurId);
+    } else {
+      suivis.remove(createurId);
+    }
+    notifyListeners();
+  }
+
+  Future<void> synchroniserSuivis([SocialApi? api]) async {
+    final social = api ?? SocialApi();
+    final ids = <String>{};
+    String? curseur;
+    do {
+      final reponse = await social.getFollowingPage(cursor: curseur);
+      ids.addAll(reponse.ids);
+      curseur = reponse.curseurSuivant;
+    } while (curseur != null);
+    definirSuivis(ids);
   }
 
   /// Met à jour le compteur de notifications non lues (badge en tête de
@@ -179,9 +214,15 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void viderStockage() {
-    stockageHorsLigneMo = 0;
+  Future<void> mesurerStockage([StockageLocal? stockage]) async {
+    final octets = await (stockage ?? StockageLocal()).tailleOctets();
+    stockageHorsLigneMo = (octets / (1024 * 1024)).ceil();
     notifyListeners();
+  }
+
+  Future<void> viderStockage([StockageLocal? stockage]) async {
+    await (stockage ?? StockageLocal()).vider();
+    await mesurerStockage(stockage);
   }
 
   Future<void> deconnecter() async {
@@ -208,9 +249,31 @@ class AppState extends ChangeNotifier {
     }
     _connecte = false;
     _accessToken = null;
+    profilCharge = false;
+    points = 0;
+    serieJours = 0;
+    niveau = 0;
+    nomNiveau = '';
+    pointsNiveauSuivant = 0;
+    quotasGeneration = {};
+    forfait = '';
+    nom = '';
+    telephone = '';
+    bonnesReponsesSerie = 0;
+    questionsSerie = 0;
+    suivis = {};
+    notificationsNonLues = 0;
+    classe = '';
+    etablissement = '';
+    _niveau = NiveauEtudes.college;
+    _matieresPerso = null;
+    stockageHorsLigneMo = 0;
+    intentPush.value = null;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_cleConnecte, false);
+    await prefs.remove(_cleNiveau);
+    await prefs.remove(_cleMatieres);
     await SuiviJobsProvider.purgerStockage();
     await AuthStorage.vider();
   }
@@ -218,11 +281,17 @@ class AppState extends ChangeNotifier {
   /// Enregistre une session authentifiée : tokens persistés en Keychain /
   /// EncryptedSharedPreferences via [AuthStorage], flag `connecte` persisté
   /// en SharedPreferences.
-  Future<void> definirSession({required String accessToken, String? refreshToken}) async {
+  Future<void> definirSession({
+    required String accessToken,
+    String? refreshToken,
+  }) async {
     _accessToken = accessToken;
     _connecte = true;
     notifyListeners();
-    await AuthStorage.enregistrer(accessToken: accessToken, refreshToken: refreshToken);
+    await AuthStorage.enregistrer(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+    );
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_cleConnecte, true);
   }
@@ -256,12 +325,15 @@ class AppState extends ChangeNotifier {
   /// — évite N rebuilds pendant le chargement initial du profil (Phase 4).
   /// Les champs absents du payload préservent leur valeur courante.
   void definirDepuisProfil(ProfilUtilisateur p) {
+    profilCharge = true;
     final profil = p.profil;
     final progression = p.progression;
-    final forfait = p.forfait;
+    final payloadForfait = p.forfait;
     final prefs = p.preferences;
 
     // Profil
+    nom = profil['nom'] as String? ?? nom;
+    telephone = profil['phone'] as String? ?? telephone;
     final idLangue = profil['langue'] as String?;
     if (idLangue != null) {
       final trouve = languesDisponibles.firstWhere(
@@ -295,34 +367,40 @@ class AppState extends ChangeNotifier {
     this.niveau = (progression['niveau'] as num?)?.toInt() ?? this.niveau;
     nomNiveau = progression['nomNiveau'] as String? ?? nomNiveau;
     pointsNiveauSuivant =
-        (progression['pointsNiveauSuivant'] as num?)?.toInt() ?? pointsNiveauSuivant;
+        (progression['pointsNiveauSuivant'] as num?)?.toInt() ??
+        pointsNiveauSuivant;
     bonnesReponsesSerie =
-        (progression['bonnesReponsesSerie'] as num?)?.toInt() ?? bonnesReponsesSerie;
+        (progression['bonnesReponsesSerie'] as num?)?.toInt() ??
+        bonnesReponsesSerie;
     questionsSerie =
         (progression['questionsSerie'] as num?)?.toInt() ?? questionsSerie;
 
     // Forfait
-    final nomForfait = forfait['nom'] as String?;
-    if (nomForfait != null && nomForfait.isNotEmpty) this.forfait = nomForfait;
-    generationsRestantes =
-        (forfait['generationsRestantes'] as num?)?.toInt() ?? generationsRestantes;
+    final codeForfait = payloadForfait['code'] as String?;
+    if (codeForfait != null && codeForfait.isNotEmpty) forfait = codeForfait;
 
     // Préférences
     notifStreak = prefs['notifStreak'] as bool? ?? notifStreak;
-    notifNouveauxContenus = prefs['notifNouveauxContenus'] as bool? ?? notifNouveauxContenus;
+    notifNouveauxContenus =
+        prefs['notifNouveauxContenus'] as bool? ?? notifNouveauxContenus;
     notifResultats = prefs['notifResultats'] as bool? ?? notifResultats;
     telechargerWifiSeulement =
         prefs['telechargerWifiSeulement'] as bool? ?? telechargerWifiSeulement;
-    lectureAutoPodcast = prefs['lectureAutoPodcast'] as bool? ?? lectureAutoPodcast;
-    stockageHorsLigneMo =
-        (prefs['stockageHorsLigneMo'] as num?)?.toInt() ?? stockageHorsLigneMo;
+    lectureAutoPodcast =
+        prefs['lectureAutoPodcast'] as bool? ?? lectureAutoPodcast;
 
     notifyListeners();
   }
 
-  /// Met à jour le quota IA restant seulement (endpoint dédié Phase 3/4).
+  QuotaRessource? quotaPour(TypeContenu type) => quotasGeneration[type];
+
+  /// Met à jour les quotas IA sans fabriquer de total commun aux types.
   void definirQuota(QuotaGeneration q) {
-    generationsRestantes = q.restantes;
+    quotasGeneration = {
+      TypeContenu.quiz: q.quiz,
+      TypeContenu.fiche: q.fiche,
+      TypeContenu.podcast: q.podcast,
+    };
     if (q.forfait.isNotEmpty) forfait = q.forfait;
     notifyListeners();
   }
@@ -373,7 +451,10 @@ class AppState extends ChangeNotifier {
     }
     final niveau = prefs.getString(_cleNiveau);
     if (niveau != null) {
-      _niveau = NiveauEtudes.values.firstWhere((n) => n.name == niveau, orElse: () => _niveau);
+      _niveau = NiveauEtudes.values.firstWhere(
+        (n) => n.name == niveau,
+        orElse: () => _niveau,
+      );
     }
     final matieres = prefs.getStringList(_cleMatieres);
     if (matieres != null && matieres.isNotEmpty) _matieresPerso = matieres;
@@ -418,11 +499,6 @@ class AppState extends ChangeNotifier {
 
   void ajouterPoints(int n) {
     points += n;
-    notifyListeners();
-  }
-
-  void changerForfait(String nom) {
-    forfait = nom;
     notifyListeners();
   }
 }

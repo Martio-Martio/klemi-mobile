@@ -13,7 +13,12 @@ class CarteFiche extends StatefulWidget {
   final String prochain;
   final MobileFeedApi? api;
 
-  const CarteFiche({super.key, required this.fiche, required this.prochain, this.api});
+  const CarteFiche({
+    super.key,
+    required this.fiche,
+    required this.prochain,
+    this.api,
+  });
 
   @override
   State<CarteFiche> createState() => _CarteFicheState();
@@ -21,8 +26,8 @@ class CarteFiche extends StatefulWidget {
 
 class _CarteFicheState extends State<CarteFiche> {
   int _onglet = 0;
-  bool _aime = false;
-  bool _garde = false;
+  late bool _aime = widget.fiche.likedByMe;
+  late bool _garde = widget.fiche.savedByMe;
   bool _sauvegardeEnCours = false;
   late int _likes = widget.fiche.likes;
   late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
@@ -105,7 +110,10 @@ class _CarteFicheState extends State<CarteFiche> {
                   Expanded(
                     child: Text(
                       f.titre,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -154,7 +162,8 @@ class _CarteFicheState extends State<CarteFiche> {
         ActionRail(
           Icons.volume_up_outlined,
           'Écouter',
-          onTap: () => _indisponible('La lecture audio de cette fiche arrive bientôt.'),
+          onTap: () =>
+              _indisponible('La lecture audio de cette fiche arrive bientôt.'),
         ),
         ActionRail(
           Icons.chat_bubble_outline,
@@ -182,15 +191,21 @@ class _CarteFicheState extends State<CarteFiche> {
         children: [
           Row(
             children: [
-              const ChipType(libelle: 'Fiche', icone: Icons.description_outlined, couleur: AppTheme.vert),
+              const ChipType(
+                libelle: 'Fiche',
+                icone: Icons.description_outlined,
+                couleur: AppTheme.vert,
+              ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(f.sousTitre,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppTheme.texteSecondaire,
-                      fontFamilyFallback: AppTheme.famillesSecours,
-                    )),
+                child: Text(
+                  f.sousTitre,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.texteSecondaire,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
               ),
             ],
           ),
@@ -281,7 +296,10 @@ class _CarteFicheState extends State<CarteFiche> {
           border: Border.all(color: actif ? AppTheme.vert : AppTheme.bordure),
         ),
         alignment: Alignment.center,
-        child: Text(libelle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+        child: Text(
+          libelle,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        ),
       ),
     );
   }
@@ -308,18 +326,25 @@ class _Essentiel extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
-                child: Text('${i + 1}',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                child: Text(
+                  '${i + 1}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(f.essentiel[i],
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.45,
-                      color: AppTheme.navy,
-                      fontFamilyFallback: AppTheme.famillesSecours,
-                    )),
+                child: Text(
+                  f.essentiel[i],
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.45,
+                    color: AppTheme.navy,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
               ),
             ],
           ),
@@ -343,7 +368,9 @@ class _Essentiel extends StatelessWidget {
               ),
               children: [
                 const TextSpan(
-                    text: 'Le savais‑tu ? ', style: TextStyle(fontWeight: FontWeight.w800)),
+                  text: 'Le savais‑tu ? ',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
                 TextSpan(text: f.leSaviezVous),
               ],
             ),
@@ -372,10 +399,24 @@ class _Dates extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 64,
-                  child: Text(d.annee,
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                  child: Text(
+                    d.annee,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
-                Expanded(child: Text(d.evenement, style: const TextStyle(fontSize: 14, height: 1.4, fontFamilyFallback: AppTheme.famillesSecours))),
+                Expanded(
+                  child: Text(
+                    d.evenement,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      fontFamilyFallback: AppTheme.famillesSecours,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -399,14 +440,28 @@ class _Lexique extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(e.mot, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, fontFamilyFallback: AppTheme.famillesSecours)),
+                Text(
+                  e.mot,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
                 RichText(
                   text: TextSpan(
-                    style: const TextStyle(fontSize: 14, color: AppTheme.navy, fontFamily: 'Lato', fontFamilyFallback: AppTheme.famillesSecours),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: AppTheme.navy,
+                      fontFamily: 'Lato',
+                      fontFamilyFallback: AppTheme.famillesSecours,
+                    ),
                     children: [
                       TextSpan(text: '${e.definition} · bm : '),
                       TextSpan(
-                          text: e.traduction, style: const TextStyle(fontStyle: FontStyle.italic)),
+                        text: e.traduction,
+                        style: const TextStyle(fontStyle: FontStyle.italic),
+                      ),
                     ],
                   ),
                 ),

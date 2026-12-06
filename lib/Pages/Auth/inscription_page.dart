@@ -75,13 +75,15 @@ class _InscriptionPageState extends State<InscriptionPage> {
       if (_classe.text.trim().isNotEmpty) etat.classe = _classe.text.trim();
       if (!mounted) return;
       EasyLoading.dismiss();
-      Navigator.of(context).push(routeGlissante(
-        CodePage(
-          numero: numero,
-          indicatif: _pays.callingCodes,
-          tempToken: demarrage.tempToken,
+      Navigator.of(context).push(
+        routeGlissante(
+          CodePage(
+            numero: numero,
+            indicatif: _pays.callingCodes,
+            tempToken: demarrage.tempToken,
+          ),
         ),
-      ));
+      );
     } on ApiException catch (e) {
       if (!mounted) return;
       EasyLoading.dismiss();
@@ -122,20 +124,23 @@ class _InscriptionPageState extends State<InscriptionPage> {
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: const [
-                  LogoKlemi(taille: 44),
-                  ChipLangue(),
-                ],
+                children: const [LogoKlemi(taille: 44), ChipLangue()],
               ),
               const SizedBox(height: 24),
-              Text('Crée ton compte', style: Theme.of(context).textTheme.headlineMedium),
+              Text(
+                'Crée ton compte',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
               const SizedBox(height: 6),
               const Text(
                 "Gratuit. Moins d'une minute, aucun e‑mail obligatoire.",
                 style: TextStyle(fontSize: 14, color: AppTheme.texteSecondaire),
               ),
               const SizedBox(height: 18),
-              const Text('Je suis', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              const Text(
+                'Je suis',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 6),
               KlemiSegments(
                 libelles: const ['Élève / étudiant', 'Enseignant'],
@@ -143,20 +148,32 @@ class _InscriptionPageState extends State<InscriptionPage> {
                 onChanged: (i) => setState(() => _role = i),
               ),
               const SizedBox(height: 16),
-              KlemiChamp(etiquette: 'Prénom et nom', indice: 'Aminata Traoré', controleur: _nom),
+              KlemiChamp(
+                etiquette: 'Prénom et nom',
+                indice: 'Ton prénom et ton nom',
+                controleur: _nom,
+              ),
               const SizedBox(height: 16),
               KlemiChamp(
                 etiquette: 'Numéro WhatsApp',
-                indice: 'Max ${longueurMaxIndicatif(_pays.callingCodes)} chiffres',
+                indice:
+                    'Max ${longueurMaxIndicatif(_pays.callingCodes)} chiffres',
                 type: TextInputType.phone,
                 controleur: _telephone,
-                formateurs: formateursNumero(longueurMaxIndicatif(_pays.callingCodes)),
-                prefixe: SelecteurIndicatif(pays: _pays, onChanged: _choisirPays),
+                formateurs: formateursNumero(
+                  longueurMaxIndicatif(_pays.callingCodes),
+                ),
+                prefixe: SelecteurIndicatif(
+                  pays: _pays,
+                  onChanged: _choisirPays,
+                ),
               ),
               const SizedBox(height: 16),
               if (_role == 0) ...[
-                const Text("Niveau d'études",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                const Text(
+                  "Niveau d'études",
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
                 const SizedBox(height: 6),
                 SelecteurNiveau(
                   valeur: _niveau,
@@ -176,7 +193,7 @@ class _InscriptionPageState extends State<InscriptionPage> {
               ] else
                 KlemiChamp(
                   etiquette: 'Établissement (facultatif)',
-                  indice: 'Lycée Askia, Bamako',
+                  indice: 'Ton établissement',
                   controleur: _etablissement,
                 ),
               const SizedBox(height: 16),
@@ -196,7 +213,11 @@ class _InscriptionPageState extends State<InscriptionPage> {
                         padding: EdgeInsets.only(top: 8),
                         child: Text(
                           "J'accepte les conditions d'utilisation et la politique de confidentialité. Mon numéro ne sert qu'à la connexion.",
-                          style: TextStyle(fontSize: 13, height: 1.4, color: AppTheme.texteSecondaire),
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: AppTheme.texteSecondaire,
+                          ),
                         ),
                       ),
                     ),
@@ -214,14 +235,20 @@ class _InscriptionPageState extends State<InscriptionPage> {
                 child: Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text('Déjà un compte ? ', style: TextStyle(color: AppTheme.texteSecondaire)),
+                    const Text(
+                      'Déjà un compte ? ',
+                      style: TextStyle(color: AppTheme.texteSecondaire),
+                    ),
                     GestureDetector(
-                      onTap: () => Navigator.of(context).pushReplacement(
-                        routeGlissante(const ConnexionPage()),
-                      ),
+                      onTap: () => Navigator.of(
+                        context,
+                      ).pushReplacement(routeGlissante(const ConnexionPage())),
                       child: const Text(
                         'Se connecter',
-                        style: TextStyle(fontWeight: FontWeight.w800, color: AppTheme.bleuFonce),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.bleuFonce,
+                        ),
                       ),
                     ),
                   ],
@@ -234,4 +261,3 @@ class _InscriptionPageState extends State<InscriptionPage> {
     );
   }
 }
-

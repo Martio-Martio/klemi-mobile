@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../Configuration/app_theme.dart';
-import '../../Data/mock_social.dart';
 import '../../Models/social.dart';
 import '../../Providers/app_state.dart';
 import '../../Services/api_exception.dart';
@@ -21,6 +20,8 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage> {
   List<NotificationApp> _liste = const [];
   bool _chargement = true;
+  bool _chargementPlus = false;
+  String? _curseur;
   String? _erreur;
 
   late final SocialApi _api = widget.api ?? SocialApi();
@@ -37,6 +38,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       if (!mounted) return;
       setState(() {
         _liste = page.notifications;
+        _curseur = page.curseurSuivant;
         _chargement = false;
       });
       if (mounted) {
@@ -51,9 +53,33 @@ class _NotificationsPageState extends State<NotificationsPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _liste = List.of(notificationsDemo);
+        _erreur = 'Une erreur inattendue est survenue.';
         _chargement = false;
       });
+    }
+  }
+
+  Future<void> _chargerPlus() async {
+    final curseur = _curseur;
+    if (curseur == null || _chargementPlus) return;
+    setState(() => _chargementPlus = true);
+    try {
+      final page = await _api.listNotifications(cursor: curseur);
+      if (!mounted) return;
+      setState(() {
+        _liste = [..._liste, ...page.notifications];
+        _curseur = page.curseurSuivant;
+        _chargementPlus = false;
+      });
+      if (mounted) {
+        context.read<AppState>().definirNotificationsNonLues(page.nonLues);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _chargementPlus = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible de charger la suite.')),
+      );
     }
   }
 
@@ -69,13 +95,24 @@ class _NotificationsPageState extends State<NotificationsPage> {
     try {
       await _api.markNotificationRead(n.id);
     } catch (_) {
-      // Pas d'API ou erreur : l'UX reste optimiste, resync au prochain load.
+      if (!mounted) return;
+      setState(() => _liste = [..._liste]..[idx] = n);
+      context.read<AppState>().definirNotificationsNonLues(
+        context.read<AppState>().notificationsNonLues + 1,
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('La notification n’a pas pu être marquée lue.'),
+        ),
+      );
     }
   }
 
   Future<void> _toutLire() async {
     final nonLues = _liste.where((n) => !n.lue).toList();
     if (nonLues.isEmpty) return;
+    final ancienneListe = _liste;
+    final ancienTotal = context.read<AppState>().notificationsNonLues;
     setState(() {
       _liste = _liste.map((n) => n.lue ? n : n.copier(lue: true)).toList();
     });
@@ -83,7 +120,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
     try {
       await Future.wait(nonLues.map((n) => _api.markNotificationRead(n.id)));
     } catch (_) {
-      // Resync au prochain load.
+      if (!mounted) return;
+      setState(() => _liste = ancienneListe);
+      context.read<AppState>().definirNotificationsNonLues(ancienTotal);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Toutes les notifications n’ont pas pu être marquées lues.',
+          ),
+        ),
+      );
     }
   }
 
@@ -99,8 +145,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const BoutonRetour(),
-                  Text('Notifications', style: Theme.of(context).textTheme.titleLarge),
-                  TextButton(onPressed: _toutLire, child: const Text('Tout lire')),
+                  Text(
+                    'Notifications',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  TextButton(
+                    onPressed: _toutLire,
+                    child: const Text('Tout lire'),
+                  ),
                 ],
               ),
             ),
@@ -113,16 +165,27 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   Widget _corps() {
     if (_chargement) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.bleu));
+      return const Center(
+        child: CircularProgressIndicator(color: AppTheme.bleu),
+      );
     }
     if (_erreur != null && _liste.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Text(
-            'Impossible de charger les notifications : $_erreur',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Impossible de charger les notifications : $_erreur',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.texteSecondaire,
+                ),
+              ),
+              TextButton(onPressed: _charger, child: const Text('Réessayer')),
+            ],
           ),
         ),
       );
@@ -137,9 +200,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      itemCount: _liste.length,
+      itemCount: _liste.length + (_curseur == null ? 0 : 1),
       separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (_, i) => _Ligne(n: _liste[i], onTap: () => _marquerLue(_liste[i])),
+      itemBuilder: (_, i) => i == _liste.length
+          ? TextButton(
+              onPressed: _chargementPlus ? null : _chargerPlus,
+              child: Text(_chargementPlus ? 'Chargement…' : 'Voir plus'),
+            )
+          : _Ligne(n: _liste[i], onTap: () => _marquerLue(_liste[i])),
     );
   }
 }
@@ -150,12 +218,21 @@ class _Ligne extends StatelessWidget {
   const _Ligne({required this.n, required this.onTap});
 
   (IconData, Color) get _icone => switch (n.type) {
-        TypeNotification.streak => (Icons.local_fire_department_outlined, AppTheme.orange),
-        TypeNotification.nouveauContenu => (Icons.fiber_new_outlined, AppTheme.bleu),
-        TypeNotification.resultat => (Icons.emoji_events_outlined, AppTheme.vert),
-        TypeNotification.commentaire => (Icons.chat_bubble_outline, AppTheme.bleu),
-        TypeNotification.forfait => (Icons.workspace_premium_outlined, AppTheme.orange),
-      };
+    TypeNotification.streak => (
+      Icons.local_fire_department_outlined,
+      AppTheme.orange,
+    ),
+    TypeNotification.nouveauContenu => (
+      Icons.fiber_new_outlined,
+      AppTheme.bleu,
+    ),
+    TypeNotification.resultat => (Icons.emoji_events_outlined, AppTheme.vert),
+    TypeNotification.commentaire => (Icons.chat_bubble_outline, AppTheme.bleu),
+    TypeNotification.forfait => (
+      Icons.workspace_premium_outlined,
+      AppTheme.orange,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +249,10 @@ class _Ligne extends StatelessWidget {
             Container(
               width: 40,
               height: 40,
-              decoration: BoxDecoration(color: couleur, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(
+                color: couleur,
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Icon(icone, size: 20, color: AppTheme.navy),
             ),
             const SizedBox(width: 12),
@@ -180,14 +260,30 @@ class _Ligne extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(n.titre,
-                      style: TextStyle(
-                          fontSize: 14, fontWeight: n.lue ? FontWeight.w700 : FontWeight.w800)),
+                  Text(
+                    n.titre,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: n.lue ? FontWeight.w700 : FontWeight.w800,
+                    ),
+                  ),
                   const SizedBox(height: 2),
-                  Text(n.detail,
-                      style: const TextStyle(fontSize: 13, height: 1.4, color: AppTheme.texteSecondaire)),
+                  Text(
+                    n.detail,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.4,
+                      color: AppTheme.texteSecondaire,
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  Text(n.ilYA, style: const TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+                  Text(
+                    n.ilYA,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -196,7 +292,10 @@ class _Ligne extends StatelessWidget {
                 width: 8,
                 height: 8,
                 margin: const EdgeInsets.only(top: 6),
-                decoration: const BoxDecoration(color: AppTheme.bleuFonce, shape: BoxShape.circle),
+                decoration: const BoxDecoration(
+                  color: AppTheme.bleuFonce,
+                  shape: BoxShape.circle,
+                ),
               ),
           ],
         ),

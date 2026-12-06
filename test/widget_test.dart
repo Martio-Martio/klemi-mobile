@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -14,31 +16,78 @@ import 'package:klemi/Repositories/feed_repository.dart';
 import 'package:klemi/Widgets/langue_widgets.dart';
 import 'package:klemi/main.dart';
 
+Map<String, dynamic> _quizFeedJson() => {
+  'id': 'q-test',
+  'type': 'quiz',
+  'titre':
+      "En quelle année l'empire du Mali atteint-il son apogée sous Kankou Moussa ?",
+  'langue': 'fr',
+  'auteur': {
+    'id': 'auteur-test',
+    'pseudo': '@prof_test',
+    'etablissement': 'Lycée test',
+    'initiales': 'PT',
+  },
+  'legende': 'Révision histoire',
+  'likes': 2400,
+  'matiere': 'Histoire',
+  'numero': 1,
+  'total': 1,
+  'reponses': ['1235', '1325', '1455', '1591'],
+  'bonneReponse': 1,
+  'explication': 'Réponse fournie par le serveur de test.',
+};
+
 Widget _envelopper(Widget page) {
   return ChangeNotifierProvider(
     create: (_) => AppState(),
-    child: MaterialApp(theme: AppTheme.theme(), home: Scaffold(body: page)),
+    child: MaterialApp(
+      theme: AppTheme.theme(),
+      home: Scaffold(body: page),
+    ),
   );
 }
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    // Branche un ApiClient inerte pour permettre aux pages du feed de
-    // construire leur repository sans erreur. Les requêtes sortantes sont
-    // interceptées par le MockClient ci-dessous (répond toujours 204 vide).
-    ApiClient.brancher(ApiClient(
-      baseUrl: 'https://exemple.test/api',
-      resoudreLangue: () => 'fr',
-      resoudreToken: () async => null,
-      client: MockClient((_) async => http.Response('', 204)),
-    ));
-    // Force le repository en mode mock pour que la page feed affiche les
-    // données de démo (indépendantes du réseau).
-    FeedRepository.brancher(FeedRepository(utiliserMock: true));
+    // Les pages construites dans l'IndexedStack consomment toutes des
+    // enveloppes API valides, même lorsqu'elles ne sont pas visibles.
+    ApiClient.brancher(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => null,
+        client: MockClient((requete) async {
+          if (requete.url.path.endsWith('/answer')) {
+            return http.Response(
+              '{"correct":true,"pointsGagnes":20,"explication":"Réponse réelle"}',
+              200,
+            );
+          }
+          if (requete.method == 'GET' &&
+              requete.url.path == '/api/mobile/feed') {
+            return http.Response(
+              jsonEncode({
+                'items': [_quizFeedJson()],
+                'nextCursor': null,
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            '{"items":[],"nextCursor":null,"createurs":[],"tendances":[]}',
+            200,
+          );
+        }),
+      ),
+    );
+    FeedRepository.brancher(FeedRepository());
   });
 
-  testWidgets('MyApp démarre sans conflit de ScaffoldMessenger', (tester) async {
+  testWidgets('MyApp démarre sans conflit de ScaffoldMessenger', (
+    tester,
+  ) async {
     await tester.pumpWidget(MyApp(etat: AppState()));
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(const Duration(milliseconds: 400));
@@ -59,7 +108,11 @@ void main() {
       of: find.byType(ListView),
       matching: find.byType(Scrollable),
     );
-    await tester.scrollUntilVisible(find.text('Pular'), 80, scrollable: scrollable);
+    await tester.scrollUntilVisible(
+      find.text('Pular'),
+      80,
+      scrollable: scrollable,
+    );
     await tester.pump();
     expect(find.text('Soso'), findsOneWidget);
     expect(find.text('Pular'), findsOneWidget);
@@ -80,7 +133,9 @@ void main() {
     expect(find.text('Bonne réponse ! +20 pts'), findsOneWidget);
   });
 
-  testWidgets('Le sélecteur de langue défile et enregistre le choix', (tester) async {
+  testWidgets('Le sélecteur de langue défile et enregistre le choix', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     await tester.binding.setSurfaceSize(const Size(320, 568));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -114,7 +169,11 @@ void main() {
       of: find.byType(ListView),
       matching: find.byType(Scrollable),
     );
-    await tester.scrollUntilVisible(find.text('Pular'), 80, scrollable: scrollable);
+    await tester.scrollUntilVisible(
+      find.text('Pular'),
+      80,
+      scrollable: scrollable,
+    );
     await tester.pump();
     expect(find.textContaining('Fulɓe'), findsOneWidget);
 

@@ -14,6 +14,7 @@ import 'package:klemi/Configuration/app_theme.dart';
 import 'package:klemi/Pages/Creer/creer_page.dart';
 import 'package:klemi/Providers/app_state.dart';
 import 'package:klemi/Services/creation_api.dart';
+import 'package:klemi/Services/profile_api.dart';
 
 class AppelGeneration {
   final String methode;
@@ -247,13 +248,14 @@ void main() {
     Future<File?> Function(List<String> extensionsAutorisees)? selecteurFichier,
     ImagePicker? imagePicker,
     void Function(JobCreation job)? onJobCree,
+    AppState? etat,
   }) async {
     final genere = Completer<void>();
     await tester.binding.setSurfaceSize(const Size(402, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      ChangeNotifierProvider(
-        create: (_) => AppState(),
+      ChangeNotifierProvider.value(
+        value: etat ?? AppState(),
         child: MaterialApp(
           theme: AppTheme.theme(),
           builder: EasyLoading.init(),
@@ -306,6 +308,32 @@ void main() {
     await tester.tap(find.text(libelle));
     await tester.pump(const Duration(milliseconds: 300));
   }
+
+  testWidgets('affiche uniquement le quota réel du type sélectionné', (
+    tester,
+  ) async {
+    final etat = AppState();
+    await afficher(tester, etat: etat);
+
+    expect(find.textContaining('générations restantes'), findsNothing);
+    expect(find.textContaining('quiz restants'), findsNothing);
+
+    const quota = QuotaRessource(utilise: 0, limite: 10, restantes: 7);
+    etat.definirQuota(
+      const QuotaGeneration(
+        quiz: quota,
+        fiche: QuotaRessource(utilise: 0, limite: 10, restantes: 4),
+        podcast: QuotaRessource(utilise: 0, limite: 10, restantes: 2),
+        carteMentale: quota,
+        forfait: 'STUDENT',
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('7 quiz restants'), findsOneWidget);
+    await choisirType(tester, 'Fiche');
+    expect(find.text('4 fiches restantes'), findsOneWidget);
+  });
 
   testWidgets('Un formulaire valide demande confirmation avant la génération', (
     tester,

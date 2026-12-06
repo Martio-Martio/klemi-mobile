@@ -1,32 +1,106 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../Configuration/app_theme.dart';
 import '../../Models/feed_item.dart';
+import '../../Services/lecteur_podcast.dart';
 import '../../Services/mobile_feed_api.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/commentaires_sheet.dart';
 
 /// 2.4 · Carte podcast à deux voix avec transcription synchronisée.
-/// Le lecteur audio réel reste à brancher sur l'URL fournie par l'API.
 class CartePodcast extends StatefulWidget {
   final PodcastItem podcast;
   final String prochain;
   final MobileFeedApi? api;
+  final LecteurPodcast? lecteur;
 
-  const CartePodcast({super.key, required this.podcast, required this.prochain, this.api});
+  const CartePodcast({
+    super.key,
+    required this.podcast,
+    required this.prochain,
+    this.api,
+    this.lecteur,
+  });
 
   @override
   State<CartePodcast> createState() => _CartePodcastState();
 }
 
 class _CartePodcastState extends State<CartePodcast> {
-  bool _aime = false;
-  bool _garde = false;
+  late bool _aime = widget.podcast.likedByMe;
+  late bool _garde = widget.podcast.savedByMe;
   bool _sauvegardeEnCours = false;
-  int _positionMs = 0;
   late int _likes = widget.podcast.likes;
   late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
+  late final LecteurPodcast _lecteur =
+      widget.lecteur ?? JustAudioLecteurPodcast();
+  final List<StreamSubscription<dynamic>> _abonnements = [];
+  Duration _position = Duration.zero;
+  Duration? _duree;
+  double _vitesse = 1;
+  bool _lectureEnCours = false;
+  bool _chargementAudio = false;
+  bool _audioInitialise = false;
+  String? _erreurAudio;
+
+  int get _positionMs => _position.inMilliseconds;
+  int get _dureeMs =>
+      (_duree ?? Duration(seconds: widget.podcast.dureeSec)).inMilliseconds;
+  bool get _audioDisponible =>
+      _audioInitialise && !_chargementAudio && _erreurAudio == null;
+
+  @override
+  void initState() {
+    super.initState();
+    _abonnements.addAll([
+      _lecteur.positions.listen((position) {
+        if (mounted) setState(() => _position = position);
+      }),
+      _lecteur.durees.listen((duree) {
+        if (mounted) setState(() => _duree = duree);
+      }),
+      _lecteur.lectures.listen((lecture) {
+        if (mounted) setState(() => _lectureEnCours = lecture);
+      }),
+    ]);
+    unawaited(_initialiserAudio());
+  }
+
+  @override
+  void dispose() {
+    for (final abonnement in _abonnements) {
+      unawaited(abonnement.cancel());
+    }
+    unawaited(_lecteur.dispose());
+    super.dispose();
+  }
+
+  Future<void> _initialiserAudio() async {
+    final url = widget.podcast.audioUrl?.trim();
+    if (url == null || url.isEmpty) {
+      _erreurAudio = 'Audio indisponible pour ce podcast.';
+      return;
+    }
+    _chargementAudio = true;
+    try {
+      final duree = await _lecteur.charger(url);
+      if (!mounted) return;
+      setState(() {
+        _duree = duree ?? _duree;
+        _audioInitialise = true;
+        _chargementAudio = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _chargementAudio = false;
+        _erreurAudio = 'Impossible de charger ce podcast.';
+      });
+    }
+  }
 
   Future<void> _toggleLike() async {
     final etaitAime = _aime;
@@ -82,8 +156,36 @@ class _CartePodcastState extends State<CartePodcast> {
   }
 
   static const _barres = [
-    18, 30, 44, 26, 52, 38, 20, 46, 56, 34, 24, 48, 30, 40, 54, 22, 36, 50, 28, 44,
-    18, 32, 46, 26, 40, 20, 34, 48, 30, 22,
+    18,
+    30,
+    44,
+    26,
+    52,
+    38,
+    20,
+    46,
+    56,
+    34,
+    24,
+    48,
+    30,
+    40,
+    54,
+    22,
+    36,
+    50,
+    28,
+    44,
+    18,
+    32,
+    46,
+    26,
+    40,
+    20,
+    34,
+    48,
+    30,
+    22,
   ];
 
   void _indisponible(String message) {
@@ -94,14 +196,48 @@ class _CartePodcastState extends State<CartePodcast> {
       );
   }
 
-  void _basculer() {
-    _indisponible('La lecture audio arrive bientôt.');
+  Future<void> _basculer() async {
+    if (!_audioDisponible) return;
+    try {
+      if (_lectureEnCours) {
+        await _lecteur.pauser();
+      } else {
+        await _lecteur.lire();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _erreurAudio = 'Impossible de lire ce podcast.');
+    }
   }
 
-  void _decaler(int ms) {
-    setState(() {
-      _positionMs = (_positionMs + ms).clamp(0, widget.podcast.dureeSec * 1000).toInt();
-    });
+  Future<void> _decaler(int ms) async {
+    if (!_audioDisponible) return;
+    final position = (_positionMs + ms).clamp(0, _dureeMs).toInt();
+    try {
+      await _lecteur.allerA(Duration(milliseconds: position));
+    } catch (_) {
+      if (!mounted) return;
+      _indisponible('Impossible de changer la position de lecture.');
+    }
+  }
+
+  Future<void> _changerVitesse() async {
+    if (!_audioDisponible) return;
+    final suivante = switch (_vitesse) {
+      1.0 => 1.25,
+      1.25 => 1.5,
+      1.5 => 2.0,
+      2.0 => 0.75,
+      _ => 1.0,
+    };
+    try {
+      await _lecteur.definirVitesse(suivante);
+      if (mounted) setState(() => _vitesse = suivante);
+    } catch (_) {
+      if (mounted) {
+        _indisponible('Impossible de changer la vitesse de lecture.');
+      }
+    }
   }
 
   String _mmss(int ms) {
@@ -123,8 +259,10 @@ class _CartePodcastState extends State<CartePodcast> {
   @override
   Widget build(BuildContext context) {
     final p = widget.podcast;
-    final total = p.dureeSec * 1000;
-    final lues = total <= 0 ? 0 : (_barres.length * _positionMs / total).round();
+    final total = _dureeMs;
+    final lues = total <= 0
+        ? 0
+        : (_barres.length * _positionMs / total).round();
 
     return CarteFeed(
       item: p,
@@ -165,37 +303,51 @@ class _CartePodcastState extends State<CartePodcast> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const ChipType(libelle: 'Podcast', icone: Icons.mic_none, couleur: AppTheme.bleu),
+              const ChipType(
+                libelle: 'Podcast',
+                icone: Icons.mic_none,
+                couleur: AppTheme.bleu,
+              ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: AppTheme.bleuFonce),
                 ),
-                child: Text('${p.nomLangue} · ${p.langue.toUpperCase()}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.bleuFonce,
-                      fontFamilyFallback: AppTheme.famillesSecours,
-                    )),
+                child: Text(
+                  '${p.nomLangue} · ${p.langue.toUpperCase()}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.bleuFonce,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          Text(p.titre,
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                height: 1.2,
-                letterSpacing: -0.3,
-                fontFamilyFallback: AppTheme.famillesSecours,
-              )),
+          Text(
+            p.titre,
+            style: const TextStyle(
+              fontSize: 26,
+              fontWeight: FontWeight.w800,
+              height: 1.2,
+              letterSpacing: -0.3,
+              fontFamilyFallback: AppTheme.famillesSecours,
+            ),
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
               for (var i = 0; i < p.voix.length; i++) ...[
-                _Voix(nom: p.voix[i], couleur: i == 0 ? AppTheme.bleu : AppTheme.vert),
+                _Voix(
+                  nom: p.voix[i],
+                  couleur: i == 0 ? AppTheme.bleu : AppTheme.vert,
+                ),
                 const SizedBox(width: 10),
               ],
             ],
@@ -210,6 +362,18 @@ class _CartePodcastState extends State<CartePodcast> {
             ),
             child: Column(
               children: [
+                if (_erreurAudio != null) ...[
+                  Text(
+                    _erreurAudio!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.rougeFonce,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 SizedBox(
                   height: 56,
                   child: Row(
@@ -218,11 +382,15 @@ class _CartePodcastState extends State<CartePodcast> {
                       for (var i = 0; i < _barres.length; i++)
                         Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 1.5,
+                            ),
                             child: Container(
                               height: _barres[i].toDouble(),
                               decoration: BoxDecoration(
-                                color: i < lues ? AppTheme.bleu : AppTheme.bordure,
+                                color: i < lues
+                                    ? AppTheme.bleu
+                                    : AppTheme.bordure,
                                 borderRadius: BorderRadius.circular(3),
                               ),
                             ),
@@ -244,32 +412,65 @@ class _CartePodcastState extends State<CartePodcast> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     _Petit(
-                      libelle: '1×',
-                      onTap: () => _indisponible('Le changement de vitesse arrive bientôt.'),
+                      libelle:
+                          '${_vitesse == _vitesse.roundToDouble() ? _vitesse.toStringAsFixed(0) : _vitesse}×',
+                      onTap: _audioDisponible ? _changerVitesse : null,
                     ),
                     IconButton(
                       tooltip: 'Reculer de 15 s',
-                      onPressed: () => _decaler(-15000),
-                      icon: const Icon(Icons.replay_10, size: 28, color: AppTheme.navy),
+                      onPressed: _audioDisponible
+                          ? () => _decaler(-15000)
+                          : null,
+                      icon: const Icon(
+                        Icons.replay_10,
+                        size: 28,
+                        color: AppTheme.navy,
+                      ),
                     ),
                     InkWell(
-                      onTap: _basculer,
+                      key: const Key('podcast-lecture'),
+                      onTap: _audioDisponible ? _basculer : null,
                       customBorder: const CircleBorder(),
                       child: Container(
                         width: 64,
                         height: 64,
-                        decoration: const BoxDecoration(color: AppTheme.bleu, shape: BoxShape.circle),
-                        child: const Icon(Icons.play_arrow, size: 32, color: AppTheme.navy),
+                        decoration: BoxDecoration(
+                          color: _audioDisponible
+                              ? AppTheme.bleu
+                              : AppTheme.bordure,
+                          shape: BoxShape.circle,
+                        ),
+                        child: _chargementAudio
+                            ? const Padding(
+                                padding: EdgeInsets.all(18),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                _lectureEnCours
+                                    ? Icons.pause
+                                    : Icons.play_arrow,
+                                size: 32,
+                                color: AppTheme.navy,
+                              ),
                       ),
                     ),
                     IconButton(
                       tooltip: 'Avancer de 15 s',
-                      onPressed: () => _decaler(15000),
-                      icon: const Icon(Icons.forward_10, size: 28, color: AppTheme.navy),
+                      onPressed: _audioDisponible
+                          ? () => _decaler(15000)
+                          : null,
+                      icon: const Icon(
+                        Icons.forward_10,
+                        size: 28,
+                        color: AppTheme.navy,
+                      ),
                     ),
                     _Petit(
                       icone: Icons.download_outlined,
-                      onTap: () => _indisponible('Le téléchargement arrive bientôt.'),
+                      onTap: () =>
+                          _indisponible('Le téléchargement arrive bientôt.'),
                     ),
                   ],
                 ),
@@ -281,15 +482,20 @@ class _CartePodcastState extends State<CartePodcast> {
             _LigneTranscription(
               ligne: p.transcript[i],
               active: i == _ligneActive,
-              couleurVoix: p.transcript[i].voix == p.voix.first ? AppTheme.bleuFonce : AppTheme.vertFonce,
+              couleurVoix: p.transcript[i].voix == p.voix.first
+                  ? AppTheme.bleuFonce
+                  : AppTheme.vertFonce,
             ),
         ],
       ),
     );
   }
 
-  static const _styleTemps =
-      TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.texteSecondaire);
+  static const _styleTemps = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w700,
+    color: AppTheme.texteSecondaire,
+  );
 }
 
 class _Voix extends StatelessWidget {
@@ -311,7 +517,10 @@ class _Voix extends StatelessWidget {
         children: [
           Avatar(initiales: nom[0], couleur: couleur, taille: 28),
           const SizedBox(width: 8),
-          Text(nom, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          Text(
+            nom,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
         ],
       ),
     );
@@ -321,8 +530,8 @@ class _Voix extends StatelessWidget {
 class _Petit extends StatelessWidget {
   final String? libelle;
   final IconData? icone;
-  final VoidCallback onTap;
-  const _Petit({this.libelle, this.icone, required this.onTap});
+  final VoidCallback? onTap;
+  const _Petit({this.libelle, this.icone, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -339,7 +548,13 @@ class _Petit extends StatelessWidget {
         alignment: Alignment.center,
         child: icone != null
             ? Icon(icone, size: 20, color: AppTheme.navy)
-            : Text(libelle ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+            : Text(
+                libelle ?? '',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
       ),
     );
   }
@@ -372,13 +587,15 @@ class _LigneTranscription extends StatelessWidget {
           children: [
             SizedBox(
               width: 48,
-              child: Text(ligne.voix,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: couleurVoix,
-                    fontFamilyFallback: AppTheme.famillesSecours,
-                  )),
+              child: Text(
+                ligne.voix,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: couleurVoix,
+                  fontFamilyFallback: AppTheme.famillesSecours,
+                ),
+              ),
             ),
             Expanded(
               child: Text(

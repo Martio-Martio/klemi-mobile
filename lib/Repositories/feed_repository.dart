@@ -4,8 +4,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../Configuration/api_url.dart';
-import '../Data/mock_feed.dart';
 import '../Models/feed_item.dart';
 import '../Services/api_exception.dart';
 import '../Services/mobile_feed_api.dart';
@@ -42,7 +40,9 @@ class EtatFeed {
   }) {
     return EtatFeed(
       items: items ?? this.items,
-      curseurSuivant: viderCurseur ? null : (curseurSuivant ?? this.curseurSuivant),
+      curseurSuivant: viderCurseur
+          ? null
+          : (curseurSuivant ?? this.curseurSuivant),
       enChargement: enChargement ?? this.enChargement,
       erreur: viderErreur ? null : (erreur ?? this.erreur),
       fini: fini ?? this.fini,
@@ -58,13 +58,10 @@ class EtatFeed {
 /// partagent le même cache. Pour les tests, instancier directement.
 class FeedRepository extends ChangeNotifier {
   final MobileFeedApi _api;
-  final bool _utiliserMock;
 
   final Map<TabFeed, EtatFeed> _etats = {};
 
-  FeedRepository({MobileFeedApi? api, bool? utiliserMock})
-      : _api = api ?? MobileFeedApi(),
-        _utiliserMock = utiliserMock ?? ApiUrl.useMock;
+  FeedRepository({MobileFeedApi? api}) : _api = api ?? MobileFeedApi();
 
   static FeedRepository? _instance;
   static FeedRepository get instance => _instance ??= FeedRepository();
@@ -74,23 +71,49 @@ class FeedRepository extends ChangeNotifier {
 
   /// Charge la première page si pas encore fait. Idempotent — si l'onglet a
   /// déjà des items, retourne l'état existant.
-  Future<EtatFeed> amorcer(TabFeed tab, {String? lang, String? langAudio}) async {
+  Future<EtatFeed> amorcer(
+    TabFeed tab, {
+    String? lang,
+    String? langAudio,
+  }) async {
     final courant = etat(tab);
     if (courant.items.isNotEmpty || courant.enChargement) return courant;
-    return _chargerPage(tab, cursor: null, lang: lang, langAudio: langAudio, rafraichir: false);
+    return _chargerPage(
+      tab,
+      cursor: null,
+      lang: lang,
+      langAudio: langAudio,
+      rafraichir: false,
+    );
   }
 
   /// Vide l'état et recharge depuis le début (pull-to-refresh).
-  Future<EtatFeed> rafraichir(TabFeed tab, {String? lang, String? langAudio}) async {
+  Future<EtatFeed> rafraichir(
+    TabFeed tab, {
+    String? lang,
+    String? langAudio,
+  }) async {
     _etats[tab] = const EtatFeed();
-    return _chargerPage(tab, cursor: null, lang: lang, langAudio: langAudio, rafraichir: true);
+    return _chargerPage(
+      tab,
+      cursor: null,
+      lang: lang,
+      langAudio: langAudio,
+      rafraichir: true,
+    );
   }
 
   /// Charge la page suivante si le curseur existe et qu'il n'y a pas déjà un
   /// chargement en cours. No-op sinon.
-  Future<EtatFeed> pageSuivante(TabFeed tab, {String? lang, String? langAudio}) async {
+  Future<EtatFeed> pageSuivante(
+    TabFeed tab, {
+    String? lang,
+    String? langAudio,
+  }) async {
     final courant = etat(tab);
-    if (courant.enChargement || courant.fini || courant.curseurSuivant == null) {
+    if (courant.enChargement ||
+        courant.fini ||
+        courant.curseurSuivant == null) {
       return courant;
     }
     return _chargerPage(
@@ -110,9 +133,12 @@ class FeedRepository extends ChangeNotifier {
   /// Retourne l'item résolu, ou `null` en cas d'échec (erreur réseau,
   /// contenu supprimé…).
   Future<FeedItem?> assurerContenu(String id) async {
-    for (final etat in _etats.values) {
-      for (final item in etat.items) {
-        if (item.id == id) return item;
+    for (final entree in _etats.entries) {
+      for (final item in entree.value.items) {
+        if (item.id == id) {
+          if (entree.key != TabFeed.pourToi) insererContenu(item);
+          return item;
+        }
       }
     }
     try {
@@ -144,6 +170,19 @@ class FeedRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> viderSession() async {
+    _etats.clear();
+    notifyListeners();
+    final preferences = await SharedPreferences.getInstance();
+    final cles = preferences
+        .getKeys()
+        .where((cle) => cle.startsWith('feedCache_'))
+        .toList();
+    for (final cle in cles) {
+      await preferences.remove(cle);
+    }
+  }
+
   /// Variante ciblée (pour debug ou tests).
   void invaliderPour(TabFeed tab) {
     _etats.remove(tab);
@@ -161,14 +200,12 @@ class FeedRepository extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final PageFeed page = _utiliserMock
-          ? _pageMock(tab)
-          : await _api.fetchFeed(
-              tab: tab,
-              cursor: cursor,
-              lang: lang,
-              langAudio: langAudio,
-            );
+      final page = await _api.fetchFeed(
+        tab: tab,
+        cursor: cursor,
+        lang: lang,
+        langAudio: langAudio,
+      );
       final itemsCourants = rafraichir ? <FeedItem>[] : etat(tab).items;
       _etats[tab] = EtatFeed(
         items: [...itemsCourants, ...page.items],
@@ -223,14 +260,12 @@ class FeedRepository extends ChangeNotifier {
       final brut = prefs.getString(_cleCache(tab));
       if (brut == null || brut.isEmpty) return const [];
       final liste = jsonDecode(brut) as List;
-      return liste.cast<Map<String, dynamic>>().map(feedItemDepuisJson).toList();
+      return liste
+          .cast<Map<String, dynamic>>()
+          .map(feedItemDepuisJson)
+          .toList();
     } catch (_) {
       return const [];
     }
-  }
-
-  PageFeed _pageMock(TabFeed tab) {
-    // Mode mock : sert toujours la même liste, pagination infinie désactivée.
-    return PageFeed(items: List.of(feedDemo), curseurSuivant: null);
   }
 }

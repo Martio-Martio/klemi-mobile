@@ -9,7 +9,4 @@ class ApiUrl {
     'API_BASE_URL',
     defaultValue: 'https://teach-me-api-development.up.railway.app/api',
   );
-
-  static const String useMockRaw = String.fromEnvironment('USE_MOCK', defaultValue: 'false');
-  static bool get useMock => useMockRaw.toLowerCase() == 'true';
 }
