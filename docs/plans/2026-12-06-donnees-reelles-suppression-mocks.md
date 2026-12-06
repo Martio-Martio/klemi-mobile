@@ -9,7 +9,7 @@
 - [x] Lot 3 — Explorer et Mes cours
 - [x] Lot 4 — Profil, bibliothèque, paramètres et forfaits
 - [x] Lot 5 — Supprimer les comportements simulés
-- [ ] Lot 6 — Suppression finale et documentation
+- [x] Lot 6 — Suppression finale et documentation
 - [ ] Vérifications globales et scénario réel de bout en bout
 
 ## Contexte
