@@ -604,31 +604,53 @@ class _CreerPageState extends State<CreerPage> {
   // ─── Submit ────────────────────────────────────────────────────────────
 
   Future<void> _soumettre(AppState etat) async {
-    if (_enCours) return;
+    if (_enCours || !_formulaireValide()) return;
 
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Vérifier avant de générer'),
+        content: _contenuRecapitulatif(etat),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Confirmer et générer'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted || _enCours) return;
+    await _generer(etat);
+  }
+
+  bool _formulaireValide() {
     // Validation côté UI : les combos impossibles ne doivent pas atteindre
     // l'API (sinon 400 UNSUPPORTED_LANGUAGE ou 400 PODCAST_IMAGES_NON_SUPPORTE).
     if (_type == TypeContenu.podcast && _source == 'photo') {
       _snack(
         'Les podcasts ne se génèrent pas depuis des photos — choisis texte ou fichier.',
       );
-      return;
+      return false;
     }
     if (_source == 'photo' && _photos.isEmpty) {
       _snack('Ajoute au moins une photo de ton cours.');
-      return;
+      return false;
     }
     if (_source == 'file') {
       final fichier = _fichier;
       if (fichier == null) {
         _snack('Choisis un fichier avant de lancer la génération.');
-        return;
+        return false;
       }
       if (!fichier.existsSync()) {
         _snack(
           'Le fichier sélectionné n\'est plus accessible. Choisis-le à nouveau.',
         );
-        return;
+        return false;
       }
       final extension = p
           .extension(fichier.path)
@@ -638,19 +660,55 @@ class _CreerPageState extends State<CreerPage> {
         _snack(
           'Ce format de fichier n\'est pas pris en charge pour $_motType.',
         );
-        return;
+        return false;
       }
     }
     if (_source == 'text' && _texte.text.trim().isEmpty) {
       _snack('Ajoute un texte avant de lancer la génération.');
-      return;
+      return false;
     }
     if (_source == 'youtube' &&
         !_estUrlYoutubeValide(_urlYoutube.text.trim())) {
       _snack('Colle une URL YouTube valide (youtube.com ou youtu.be).');
-      return;
+      return false;
     }
+    return true;
+  }
 
+  Widget _contenuRecapitulatif(AppState etat) {
+    final type = switch (_type) {
+      TypeContenu.quiz => 'Quiz',
+      TypeContenu.fiche => 'Fiche',
+      TypeContenu.podcast => 'Podcast',
+    };
+    final source = switch (_source) {
+      'file' => 'Fichier',
+      'photo' => 'Photo du cours',
+      'text' => 'Texte',
+      _ => 'YouTube',
+    };
+    final options = switch (_type) {
+      TypeContenu.quiz =>
+        '$_questions questions · ${etat.classe} · ${etat.niveauEtudes.libelle}',
+      TypeContenu.fiche => 'Essentiel · Dates clés · Lexique bilingue',
+      TypeContenu.podcast => _duree == 0 ? 'Court · 5 min' : 'Moyen · 12 min',
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Type : $type'),
+        Text('Source : $source'),
+        Text(
+          'Langue : ${_langueEffective(etat).nom}',
+          style: const TextStyle(fontFamilyFallback: AppTheme.famillesSecours),
+        ),
+        Text(options),
+      ],
+    );
+  }
+
+  Future<void> _generer(AppState etat) async {
     final langue = _langueEffective(etat).id;
     final options = OptionsCreation(
       nombreQuestions: _questions,

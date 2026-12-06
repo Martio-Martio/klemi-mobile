@@ -293,6 +293,10 @@ void main() {
     await tester.ensureVisible(find.text(libelle));
     await tester.tap(find.text(libelle));
     await tester.pump();
+    expect(find.text('Vérifier avant de générer'), findsOneWidget);
+    expect(requetes, isEmpty);
+    await tester.tap(find.text('Confirmer et générer'));
+    await tester.pump();
     await genere.future.timeout(const Duration(seconds: 2));
     await tester.pump();
   }
@@ -302,6 +306,42 @@ void main() {
     await tester.tap(find.text(libelle));
     await tester.pump(const Duration(milliseconds: 300));
   }
+
+  testWidgets('Un formulaire valide demande confirmation avant la génération', (
+    tester,
+  ) async {
+    await afficher(tester);
+    await choisirSource(tester, 'Texte');
+    await tester.enterText(find.byType(TextField), 'Histoire du Mali');
+
+    await soumettreSansReponse(tester, 'Générer le quiz');
+
+    expect(find.text('Vérifier avant de générer'), findsOneWidget);
+    expect(find.text('Type : Quiz'), findsOneWidget);
+    expect(find.text('Source : Texte'), findsOneWidget);
+    expect(find.text('Langue : Français'), findsOneWidget);
+    expect(find.textContaining('10 questions'), findsOneWidget);
+    expect(requetes, isEmpty);
+  });
+
+  testWidgets('Annuler le récapitulatif ne lance aucune génération', (
+    tester,
+  ) async {
+    await afficher(tester);
+    await choisirSource(tester, 'Texte');
+    await tester.enterText(find.byType(TextField), 'Histoire du Mali');
+
+    await soumettreSansReponse(tester, 'Générer le quiz');
+    await tester.tap(find.text('Annuler'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Vérifier avant de générer'), findsNothing);
+    expect(requetes, isEmpty);
+
+    await soumettreSansReponse(tester, 'Générer le quiz');
+    expect(find.text('Vérifier avant de générer'), findsOneWidget);
+    expect(requetes, isEmpty);
+  });
 
   for (final type in ['Quiz', 'Fiche', 'Podcast']) {
     testWidgets('$type masque la source YouTube', (tester) async {
@@ -454,6 +494,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '   ');
     await soumettreSansReponse(tester, 'Générer le quiz');
     expect(requetes, isEmpty);
+    expect(find.text('Vérifier avant de générer'), findsNothing);
     expect(find.textContaining('texte'), findsWidgets);
   });
 
@@ -461,6 +502,7 @@ void main() {
     await afficher(tester, selecteurFichier: (_) async => null);
     await soumettreSansReponse(tester, 'Générer le quiz');
     expect(requetes, isEmpty);
+    expect(find.text('Vérifier avant de générer'), findsNothing);
     expect(find.textContaining('fichier'), findsWidgets);
   });
 
@@ -469,6 +511,7 @@ void main() {
     await choisirSource(tester, 'Photo du cours');
     await soumettreSansReponse(tester, 'Générer le quiz');
     expect(requetes, isEmpty);
+    expect(find.text('Vérifier avant de générer'), findsNothing);
     expect(find.textContaining('au moins une photo'), findsOneWidget);
   });
 
@@ -492,6 +535,7 @@ void main() {
 
     await soumettreSansReponse(tester, 'Générer le podcast');
     expect(requetes, isEmpty);
+    expect(find.text('Vérifier avant de générer'), findsNothing);
     expect(
       find.textContaining('podcasts ne se génèrent pas depuis des photos'),
       findsOneWidget,
