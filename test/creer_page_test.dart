@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_easyloading/flutter_easyloading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -43,7 +43,22 @@ class CreationApiFactice extends CreationApi {
     OptionsCreation options,
   ) {
     appels.add(AppelGeneration(methode, source, langue, options));
-    return const JobCreation(jobId: 'job-test');
+    return JobCreation(
+      jobId: 'job-test',
+      type: switch (methode) {
+        'quizFichier' ||
+        'quizImages' ||
+        'quizYoutube' ||
+        'quizTexte' => TypeCreation.quiz,
+        'ficheFichier' ||
+        'ficheImages' ||
+        'ficheYoutube' ||
+        'ficheTexte' => TypeCreation.fiche,
+        _ => TypeCreation.podcast,
+      },
+      source: source,
+      titre: options.titre ?? 'Contenu de test',
+    );
   }
 
   @override

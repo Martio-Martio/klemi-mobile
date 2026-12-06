@@ -30,85 +30,551 @@ void main() {
     );
   }
 
-  group('CreationApi — langue propagée au body', () {
-    test('genererQuizDepuisTexte envoie language=fr dans le body', () async {
-      late http.Request req;
-      final client = clientAvecReponse((r) {
-        req = r as http.Request;
-        return http.Response(jsonEncode({'jobId': 'j1'}), 201);
-      }, langue: 'fr');
-      final api = CreationApi(client);
+  File fichierTemporaire(String nom, String contenu) {
+    final dir = Directory.systemTemp.createTempSync('klemi_api_upload_test_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    return File('${dir.path}/$nom')..writeAsStringSync(contenu);
+  }
 
-      final job = await api.genererQuizDepuisTexte(
+  void verifierChamp(http.Request requete, String nom, String valeur) {
+    final corps = utf8.decode(requete.bodyBytes);
+    final champ = RegExp(
+      'name="${RegExp.escape(nom)}"[\\s\\S]*?\\r\\n\\r\\n${RegExp.escape(valeur)}\\r\\n',
+    );
+    expect(corps, contains(champ));
+  }
+
+  group('CreationApi — quiz', () {
+    test('fichier utilise les champs quizTitle et quizDescription', () async {
+      final document = fichierTemporaire('cours.pdf', 'contenu-pdf');
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'q-file'}), 201);
+        }),
+      );
+
+      final job = await api.genererQuizDepuisFichier(
+        SourceFichier(document),
+        language: 'fr',
+        options: const OptionsCreation(
+          nombreQuestions: 20,
+          titre: 'Révolution romaine',
+          description: 'Quiz du chapitre 3',
+        ),
+      );
+
+      expect(req.url.path, '/api/files/upload');
+      final corps = utf8.decode(req.bodyBytes);
+      verifierChamp(req, 'language', 'fr');
+      verifierChamp(req, 'quizTitle', 'Révolution romaine');
+      verifierChamp(req, 'quizDescription', 'Quiz du chapitre 3');
+      verifierChamp(req, 'numberOfQuestions', '20');
+      expect(corps, isNot(contains('name="type"')));
+      expect(corps, contains('name="file"; filename="cours.pdf"'));
+      expect(job.jobId, 'q-file');
+      expect(job.type, TypeCreation.quiz);
+    });
+
+    test('texte est transmis comme fichier TXT à /files/upload', () async {
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'q-texte'}), 201);
+        }),
+      );
+
+      await api.genererQuizDepuisTexte(
         const SourceTexte('Histoire du Mali'),
         language: 'fr',
-        options: const OptionsCreation(nombreQuestions: 15),
+        options: const OptionsCreation(titre: 'Histoire du Mali'),
       );
-      final body = jsonDecode(req.body) as Map<String, dynamic>;
-      expect(body['language'], 'fr');
-      expect(body['texte'], 'Histoire du Mali');
-      expect(body['type'], 'quiz');
-      expect(body['numberOfQuestions'], '15');
-      expect(req.headers['x-language'], 'fr');
-      expect(job.jobId, 'j1');
+
+      expect(req.url.path, '/api/files/upload');
+      expect(req.headers['content-type'], contains('multipart/form-data'));
+      final corps = utf8.decode(req.bodyBytes);
+      verifierChamp(req, 'quizTitle', 'Histoire du Mali');
+      expect(corps, contains('name="file"; filename="cours.txt"'));
+      expect(corps.toLowerCase(), contains('content-type: text/plain'));
+      expect(corps, contains('Histoire du Mali'));
     });
 
     test(
-      'genererPodcast(SourceTexte) envoie language=bm (langue audio)',
+      'images utilisent les champs quiz et exposent le premier jobId',
+      () async {
+        final images = [
+          fichierTemporaire('page1.png', 'image-1'),
+          fichierTemporaire('page2.png', 'image-2'),
+        ];
+        late http.Request req;
+        final api = CreationApi(
+          clientAvecReponse((r) {
+            req = r as http.Request;
+            return http.Response(
+              jsonEncode({
+                'jobIds': ['q-images'],
+              }),
+              201,
+            );
+          }),
+        );
+
+        final job = await api.genererQuizDepuisImages(
+          SourceImages(images),
+          language: 'fr',
+          options: const OptionsCreation(
+            titre: 'Quiz photos',
+            description: 'Pages du cours',
+          ),
+        );
+
+        expect(req.url.path, '/api/files/upload-multiple-images');
+        final corps = utf8.decode(req.bodyBytes);
+        verifierChamp(req, 'quizTitle', 'Quiz photos');
+        verifierChamp(req, 'quizDescription', 'Pages du cours');
+        expect(
+          corps.indexOf('filename="page1.png"'),
+          lessThan(corps.indexOf('filename="page2.png"')),
+        );
+        expect(job.jobId, 'q-images');
+      },
+    );
+
+    test('YouTube envoie youtubeUrl et les métadonnées du quiz', () async {
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'q-youtube'}), 201);
+        }),
+      );
+
+      final job = await api.genererQuizDepuisYoutube(
+        const SourceYoutube('https://youtu.be/dQw4w9WgXcQ'),
+        language: 'fr',
+        options: const OptionsCreation(
+          nombreQuestions: 15,
+          titre: 'Quiz vidéo',
+          description: 'Description vidéo',
+        ),
+      );
+
+      expect(req.url.path, '/api/files/youtube-qcm');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body['youtubeUrl'], 'https://youtu.be/dQw4w9WgXcQ');
+      expect(body['quizTitle'], 'Quiz vidéo');
+      expect(body['quizDescription'], 'Description vidéo');
+      expect(body['numberOfQuestions'], 15);
+      expect(body['language'], 'fr');
+      expect(body, isNot(contains('url')));
+      expect(job.source, isA<SourceYoutube>());
+    });
+  });
+
+  group('CreationApi — fiche', () {
+    test('fichier utilise ficheTitle et numberOfFlashcards', () async {
+      final document = fichierTemporaire('cours.docx', 'contenu-docx');
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'f-file'}), 201);
+        }),
+      );
+
+      final job = await api.genererFicheDepuisFichier(
+        SourceFichier(document),
+        language: 'en',
+        options: const OptionsCreation(
+          titre: 'Fiche unique',
+          description: 'Description fiche',
+          nombreFlashcards: 12,
+        ),
+      );
+
+      expect(req.url.path, '/api/fiches-revision-files/upload');
+      final corps = utf8.decode(req.bodyBytes);
+      verifierChamp(req, 'language', 'en');
+      verifierChamp(req, 'ficheTitle', 'Fiche unique');
+      verifierChamp(req, 'ficheDescription', 'Description fiche');
+      verifierChamp(req, 'numberOfFlashcards', '12');
+      expect(corps, isNot(contains('name="type"')));
+      expect(job.titre, 'Fiche unique');
+    });
+
+    test(
+      'texte est transmis comme fichier TXT à /fiches-revision-files/upload',
       () async {
         late http.Request req;
-        final client = clientAvecReponse(
+        final api = CreationApi(
+          clientAvecReponse((r) {
+            req = r as http.Request;
+            return http.Response(jsonEncode({'jobId': 'f-texte'}), 201);
+          }),
+        );
+
+        await api.genererFicheDepuisTexte(
+          const SourceTexte('La révolution de 1791'),
+          language: 'fr',
+          options: const OptionsCreation(titre: 'Révolution de 1791'),
+        );
+
+        expect(req.url.path, '/api/fiches-revision-files/upload');
+        final corps = utf8.decode(req.bodyBytes);
+        verifierChamp(req, 'ficheTitle', 'Révolution de 1791');
+        expect(corps, contains('name="file"; filename="cours.txt"'));
+        expect(corps, contains('La révolution de 1791'));
+      },
+    );
+
+    test('images utilisent le champ files, title et description', () async {
+      final images = [
+        fichierTemporaire('page1.jpg', 'image-1'),
+        fichierTemporaire('page2.jpg', 'image-2'),
+      ];
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'f-images'}), 201);
+        }),
+      );
+
+      await api.genererFicheDepuisImages(
+        SourceImages(images),
+        language: 'fr',
+        options: const OptionsCreation(
+          titre: 'Fiche photos',
+          description: 'Description photos',
+        ),
+      );
+
+      expect(req.url.path, '/api/revision-images/upload');
+      final corps = utf8.decode(req.bodyBytes);
+      expect(corps, contains('name="files"; filename="page1.jpg"'));
+      expect(corps, contains('name="files"; filename="page2.jpg"'));
+      verifierChamp(req, 'title', 'Fiche photos');
+      verifierChamp(req, 'description', 'Description photos');
+      expect(corps, isNot(contains('name="type"')));
+    });
+
+    test('YouTube envoie youtubeUrl, titre et nombreFlashcards', () async {
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(jsonEncode({'jobId': 'f-youtube'}), 201);
+        }),
+      );
+
+      await api.genererFicheDepuisYoutube(
+        const SourceYoutube('https://youtu.be/dQw4w9WgXcQ'),
+        language: 'fr',
+        options: const OptionsCreation(
+          titre: 'Fiche vidéo',
+          description: 'Description vidéo',
+          nombreFlashcards: 8,
+        ),
+      );
+
+      expect(req.url.path, '/api/youtube-fiche-revision');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body['youtubeUrl'], 'https://youtu.be/dQw4w9WgXcQ');
+      expect(body['titre'], 'Fiche vidéo');
+      expect(body['description'], 'Description vidéo');
+      expect(body['nombreFlashcards'], 8);
+      expect(body['language'], 'fr');
+    });
+  });
+
+  group('CreationApi — podcast', () {
+    test('fichier utilise /podcasts/upload et les champs du contrat', () async {
+      final document = fichierTemporaire('cours.pdf', 'contenu-podcast');
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(
+            jsonEncode({'id': 'p-file', 'statut': 'PENDING'}),
+            201,
+          );
+        }),
+      );
+
+      final job = await api.genererPodcast(
+        SourceFichier(document),
+        language: 'bm',
+        options: const OptionsCreation(
+          dureePodcast: 'court',
+          titre: 'Podcast Soundiata',
+        ),
+      );
+
+      expect(req.url.path, '/api/podcasts/upload');
+      final corps = utf8.decode(req.bodyBytes);
+      verifierChamp(req, 'langue', 'bm');
+      verifierChamp(req, 'longueur', 'COURT');
+      verifierChamp(req, 'titre', 'Podcast Soundiata');
+      verifierChamp(req, 'visibility', 'PRIVATE');
+      expect(corps, isNot(contains('name="source"')));
+      expect(job.jobId, 'p-file');
+      expect(job.type, TypeCreation.podcast);
+    });
+
+    test('texte envoie sourceType TEXT, sourceRef et longueur LONG', () async {
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse(
           (r) {
             req = r as http.Request;
-            return http.Response(jsonEncode({'jobId': 'p1'}), 201);
+            return http.Response(
+              jsonEncode({'id': 'p-texte', 'statut': 'PENDING'}),
+              201,
+            );
           },
           langue: 'fr',
           langueAudio: 'bm',
-        );
-        final api = CreationApi(client);
+        ),
+      );
 
-        await api.genererPodcast(
-          const SourceTexte('Soundiata Keita'),
+      await api.genererPodcast(
+        const SourceTexte('Soundiata Keita'),
+        language: 'bm',
+        options: const OptionsCreation(
+          dureePodcast: 'moyen',
+          titre: 'Épopée mandingue',
+        ),
+      );
+
+      expect(req.url.path, '/api/podcasts');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body['langue'], 'bm');
+      expect(body['sourceType'], 'TEXT');
+      expect(body['sourceRef'], 'Soundiata Keita');
+      expect(body['longueur'], 'LONG');
+      expect(body['visibility'], 'PRIVATE');
+      expect(req.headers['x-language-audio'], 'bm');
+    });
+
+    test('YouTube envoie sourceType YOUTUBE et sourceRef', () async {
+      late http.Request req;
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          req = r as http.Request;
+          return http.Response(
+            jsonEncode({'id': 'p-youtube', 'statut': 'PENDING'}),
+            201,
+          );
+        }),
+      );
+
+      await api.genererPodcast(
+        const SourceYoutube('https://youtu.be/dQw4w9WgXcQ'),
+        language: 'fr',
+        options: const OptionsCreation(titre: 'Podcast vidéo'),
+      );
+
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body['sourceType'], 'YOUTUBE');
+      expect(body['sourceRef'], 'https://youtu.be/dQw4w9WgXcQ');
+      expect(body['longueur'], 'COURT');
+    });
+
+    test('images restent refusées localement', () async {
+      final api = CreationApi(
+        clientAvecReponse((_) => http.Response('{}', 200)),
+      );
+      await expectLater(
+        () => api.genererPodcast(
+          SourceImages(const []),
           language: 'bm',
-          options: const OptionsCreation(dureePodcast: 'moyen'),
+          options: const OptionsCreation(),
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.code,
+            'code',
+            'PODCAST_IMAGES_NON_SUPPORTE',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('CreationApi — suivi des traitements', () {
+    test('quiz completed à 75 % expose result.quiz.id', () async {
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          expect(r.url.path, '/api/files/job-status');
+          expect(r.url.queryParameters['jobId'], 'q-1');
+          return http.Response(
+            jsonEncode({
+              'status': 'completed',
+              'progress': 75,
+              'result': {
+                'success': true,
+                'quiz': {'id': 'quiz-cree'},
+              },
+            }),
+            200,
+          );
+        }),
+      );
+
+      final statut = await api.statutJob(
+        const JobCreation(
+          jobId: 'q-1',
+          type: TypeCreation.quiz,
+          source: SourceTexte('cours'),
+          titre: 'Quiz',
+        ),
+      );
+
+      expect(statut.termine, isTrue);
+      expect(statut.pourcentage, 75);
+      expect(statut.contenuId, 'quiz-cree');
+    });
+
+    test(
+      'fiche fichier terminée sans résultat est retrouvée par son titre',
+      () async {
+        var appel = 0;
+        final api = CreationApi(
+          clientAvecReponse((r) {
+            appel++;
+            if (appel == 1) {
+              expect(r.url.path, '/api/fiches-revision-files/job-status');
+              expect(r.url.queryParameters['jobId'], 'f-1');
+              return http.Response(
+                jsonEncode({
+                  'state': 'completed',
+                  'progress': 75,
+                  'result': null,
+                }),
+                200,
+              );
+            }
+            expect(r.url.path, '/api/fiches-de-revision/user/me');
+            expect(r.url.queryParameters['limit'], '100');
+            return http.Response(
+              jsonEncode({
+                'items': [
+                  {'id': 'ancienne-fiche', 'titre': 'Autre'},
+                  {'id': 'fiche-creee', 'titre': 'Fiche unique'},
+                ],
+              }),
+              200,
+            );
+          }),
         );
-        expect(req.url.path, '/api/podcasts');
-        final body = jsonDecode(req.body) as Map<String, dynamic>;
-        expect(body['language'], 'bm');
-        expect(body['source'], 'TEXT');
-        expect(body['texte'], 'Soundiata Keita');
-        expect(body['longueur'], 'moyen');
-        // Le header x-language-audio est bien propagé.
-        expect(req.headers['x-language-audio'], 'bm');
+
+        final statut = await api.statutJob(
+          const JobCreation(
+            jobId: 'f-1',
+            type: TypeCreation.fiche,
+            source: SourceTexte('cours'),
+            titre: 'Fiche unique',
+          ),
+        );
+
+        expect(statut.termine, isTrue);
+        expect(statut.contenuId, 'fiche-creee');
+        expect(appel, 2);
       },
     );
 
     test(
-      'genererPodcast(SourceImages) → ApiException locale avec code dédié',
+      'fiche images suit /revision-images/job et lit ficheRevisionId',
       () async {
         final api = CreationApi(
-          clientAvecReponse((_) => http.Response('{}', 200)),
+          clientAvecReponse((r) {
+            expect(r.url.path, '/api/revision-images/job/f-images');
+            return http.Response(
+              jsonEncode({
+                'status': 'completed',
+                'progress': 100,
+                'result': {'ficheRevisionId': 'fiche-images'},
+              }),
+              200,
+            );
+          }),
         );
-        await expectLater(
-          () => api.genererPodcast(
-            SourceImages(const []),
-            language: 'bm',
-            options: const OptionsCreation(),
-          ),
-          throwsA(
-            isA<ApiException>().having(
-              (e) => e.code,
-              'code',
-              'PODCAST_IMAGES_NON_SUPPORTE',
-            ),
+
+        final statut = await api.statutJob(
+          JobCreation(
+            jobId: 'f-images',
+            type: TypeCreation.fiche,
+            source: SourceImages([fichierTemporaire('cours.jpg', 'image')]),
+            titre: 'Fiche',
           ),
         );
+
+        expect(statut.contenuId, 'fiche-images');
       },
     );
+
+    test(
+      'podcast COMPLETED est terminal sans exiger un item du feed public',
+      () async {
+        final api = CreationApi(
+          clientAvecReponse((r) {
+            expect(r.url.path, '/api/podcasts/p-1');
+            return http.Response(
+              jsonEncode({
+                'id': 'p-1',
+                'statut': 'COMPLETED',
+                'audioUrl': 'https://exemple.test/audio.mp3',
+              }),
+              200,
+            );
+          }),
+        );
+
+        final statut = await api.statutJob(
+          const JobCreation(
+            jobId: 'p-1',
+            type: TypeCreation.podcast,
+            source: SourceTexte('cours'),
+            titre: 'Podcast',
+          ),
+        );
+
+        expect(statut.etat, 'COMPLETED');
+        expect(statut.termine, isTrue);
+        expect(statut.contenuId, 'p-1');
+        expect(statut.item, isNull);
+      },
+    );
+
+    test('quiz YouTube utilise sa route de suivi dédiée', () async {
+      final api = CreationApi(
+        clientAvecReponse((r) {
+          expect(r.url.path, '/api/files/youtube-qcm/job-status/q-youtube');
+          return http.Response(
+            jsonEncode({'status': 'active', 'progress': 40}),
+            200,
+          );
+        }),
+      );
+
+      final statut = await api.statutJob(
+        const JobCreation(
+          jobId: 'q-youtube',
+          type: TypeCreation.quiz,
+          source: SourceYoutube('https://youtu.be/dQw4w9WgXcQ'),
+          titre: 'Quiz',
+        ),
+      );
+
+      expect(statut.etat, 'active');
+      expect(statut.termine, isFalse);
+    });
   });
 
-  group('CreationApi — propagation des erreurs backend', () {
-    test('400 UNSUPPORTED_LANGUAGE → ApiException.code préservé', () async {
+  group('CreationApi — erreurs backend', () {
+    test('400 UNSUPPORTED_LANGUAGE conserve le code et le message', () async {
       final api = CreationApi(
         clientAvecReponse(
           (_) => http.Response(
@@ -121,21 +587,23 @@ void main() {
           ),
         ),
       );
-      try {
-        await api.genererQuizDepuisTexte(
+
+      await expectLater(
+        () => api.genererQuizDepuisTexte(
           const SourceTexte('x'),
           language: 'bm',
           options: const OptionsCreation(),
-        );
-        fail('Devait lever ApiException');
-      } on ApiException catch (e) {
-        expect(e.statusCode, 400);
-        expect(e.code, 'UNSUPPORTED_LANGUAGE');
-        expect(e.message, contains('bm'));
-      }
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', 400)
+              .having((e) => e.code, 'code', 'UNSUPPORTED_LANGUAGE')
+              .having((e) => e.message, 'message', contains('bm')),
+        ),
+      );
     });
 
-    test('402 QUOTA_DEPASSE → ApiException propagée', () async {
+    test('402 QUOTA_DEPASSE est propagé', () async {
       final api = CreationApi(
         clientAvecReponse(
           (_) => http.Response(
@@ -148,6 +616,7 @@ void main() {
           ),
         ),
       );
+
       await expectLater(
         () => api.genererFicheDepuisTexte(
           const SourceTexte('x'),
@@ -160,223 +629,6 @@ void main() {
               .having((e) => e.code, 'code', 'QUOTA_DEPASSE'),
         ),
       );
-    });
-  });
-
-  group('CreationApi — uploads multipart', () {
-    File fichierTemporaire(String nom, String contenu) {
-      final dir = Directory.systemTemp.createTempSync('klemi_api_upload_test_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      return File('${dir.path}/$nom')..writeAsStringSync(contenu);
-    }
-
-    void verifierChamp(String corps, String nom, String valeur) {
-      expect(corps, contains('name="$nom"\r\n\r\n$valeur\r\n'));
-    }
-
-    test(
-      'quiz depuis PDF envoie le document et les champs sur /files/upload',
-      () async {
-        final document = fichierTemporaire('cours.pdf', 'contenu-pdf');
-        late http.Request req;
-        final api = CreationApi(
-          clientAvecReponse((r) {
-            req = r as http.Request;
-            return http.Response(jsonEncode({'jobId': 'q-file'}), 201);
-          }),
-        );
-
-        await api.genererQuizDepuisFichier(
-          SourceFichier(document),
-          language: 'fr',
-          options: const OptionsCreation(nombreQuestions: 20),
-        );
-
-        expect(req.url.path, '/api/files/upload');
-        expect(req.headers['content-type'], contains('multipart/form-data'));
-        final corps = utf8.decode(req.bodyBytes);
-        verifierChamp(corps, 'language', 'fr');
-        verifierChamp(corps, 'type', 'quiz');
-        verifierChamp(corps, 'numberOfQuestions', '20');
-        expect(corps, contains('name="file"; filename="cours.pdf"'));
-        expect(corps, contains('contenu-pdf'));
-      },
-    );
-
-    test(
-      'fiche depuis DOCX envoie le document sur son endpoint dédié',
-      () async {
-        final document = fichierTemporaire('cours.docx', 'contenu-docx');
-        late http.Request req;
-        final api = CreationApi(
-          clientAvecReponse((r) {
-            req = r as http.Request;
-            return http.Response(jsonEncode({'jobId': 'f-file'}), 201);
-          }),
-        );
-
-        await api.genererFicheDepuisFichier(
-          SourceFichier(document),
-          language: 'en',
-          options: const OptionsCreation(),
-        );
-
-        expect(req.url.path, '/api/fiches-revision-files/upload');
-        final corps = utf8.decode(req.bodyBytes);
-        verifierChamp(corps, 'language', 'en');
-        verifierChamp(corps, 'type', 'fiche');
-        expect(corps, contains('name="file"; filename="cours.docx"'));
-      },
-    );
-
-    test('podcast depuis PDF envoie source=PDF et la langue audio', () async {
-      final document = fichierTemporaire('cours.pdf', 'contenu-podcast');
-      late http.Request req;
-      final api = CreationApi(
-        clientAvecReponse((r) {
-          req = r as http.Request;
-          return http.Response(jsonEncode({'jobId': 'p-file'}), 201);
-        }),
-      );
-
-      await api.genererPodcast(
-        SourceFichier(document),
-        language: 'bm',
-        options: const OptionsCreation(dureePodcast: 'court'),
-      );
-
-      expect(req.url.path, '/api/podcasts');
-      final corps = utf8.decode(req.bodyBytes);
-      verifierChamp(corps, 'language', 'bm');
-      verifierChamp(corps, 'source', 'PDF');
-      verifierChamp(corps, 'longueur', 'court');
-      expect(corps, contains('name="file"; filename="cours.pdf"'));
-    });
-
-    test('quiz depuis images préserve les N fichiers et leur ordre', () async {
-      final images = [
-        fichierTemporaire('page1.png', 'image-1'),
-        fichierTemporaire('page2.png', 'image-2'),
-        fichierTemporaire('page3.png', 'image-3'),
-      ];
-      late http.Request req;
-      final api = CreationApi(
-        clientAvecReponse((r) {
-          req = r as http.Request;
-          return http.Response(jsonEncode({'jobId': 'q-images'}), 201);
-        }),
-      );
-
-      await api.genererQuizDepuisImages(
-        SourceImages(images),
-        language: 'fr',
-        options: const OptionsCreation(),
-      );
-
-      expect(req.url.path, '/api/files/upload-multiple-images');
-      final corps = utf8.decode(req.bodyBytes);
-      final positions = [
-        corps.indexOf('name="file"; filename="page1.png"'),
-        corps.indexOf('name="file"; filename="page2.png"'),
-        corps.indexOf('name="file"; filename="page3.png"'),
-      ];
-      expect(positions.every((p) => p >= 0), isTrue);
-      expect(positions, orderedEquals([...positions]..sort()));
-    });
-
-    test(
-      'fiche depuis images utilise /revision-images/upload et le champ file',
-      () async {
-        final images = [
-          fichierTemporaire('page1.jpg', 'image-1'),
-          fichierTemporaire('page2.jpg', 'image-2'),
-        ];
-        late http.Request req;
-        final api = CreationApi(
-          clientAvecReponse((r) {
-            req = r as http.Request;
-            return http.Response(jsonEncode({'jobId': 'f-images'}), 201);
-          }),
-        );
-
-        await api.genererFicheDepuisImages(
-          SourceImages(images),
-          language: 'fr',
-          options: const OptionsCreation(),
-        );
-
-        expect(req.url.path, '/api/revision-images/upload');
-        final corps = utf8.decode(req.bodyBytes);
-        expect(corps, contains('name="file"; filename="page1.jpg"'));
-        expect(corps, contains('name="file"; filename="page2.jpg"'));
-        verifierChamp(corps, 'type', 'fiche');
-      },
-    );
-  });
-
-  group('CreationApi — polling job', () {
-    test('statutJob done avec item → feed item parsé', () async {
-      final api = CreationApi(
-        clientAvecReponse((r) {
-          expect(r.url.path, '/api/files/upload-status/j-1');
-          return http.Response.bytes(
-            utf8.encode(
-              jsonEncode({
-                'status': 'done',
-                'progress': 100,
-                'item': {
-                  'id': 'q-new',
-                  'type': 'quiz',
-                  'titre': 'Nouveau quiz',
-                  'langue': 'fr',
-                  'auteur': {
-                    'pseudo': 'IA',
-                    'etablissement': '',
-                    'initiales': 'I',
-                  },
-                  'legende': '',
-                  'hashtags': [],
-                  'likes': 0,
-                  'matiere': 'Maths',
-                  'numero': 1,
-                  'total': 1,
-                  'reponses': ['a', 'b'],
-                  'bonneReponse': 0,
-                  'explication': '',
-                },
-              }),
-            ),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
-        }),
-      );
-
-      final statut = await api.statutJob('j-1');
-      expect(statut.termine, isTrue);
-      expect(statut.pourcentage, 100);
-      expect(statut.item, isNotNull);
-      expect(statut.item!.titre, 'Nouveau quiz');
-    });
-
-    test('statutJob pending → termine=false', () async {
-      final api = CreationApi(
-        clientAvecReponse((_) {
-          return http.Response(
-            jsonEncode({
-              'status': 'processing',
-              'progress': 42,
-              'message': 'En cours',
-            }),
-            200,
-          );
-        }),
-      );
-      final s = await api.statutJob('j-2');
-      expect(s.etat, 'processing');
-      expect(s.termine, isFalse);
-      expect(s.pourcentage, 42);
-      expect(s.message, 'En cours');
     });
   });
 }
