@@ -34,9 +34,7 @@ class ReponseQuiz {
   });
 }
 
-/// Wrapper des endpoints `/api/mobile/feed/*` (plan Phase 2). Les endpoints
-/// `like/unlike/save` renvoient aujourd'hui **501 NOT_IMPLEMENTED** côté API
-/// — on laisse l'`ApiException` remonter, les écrans UI doivent la gérer.
+/// Wrapper des endpoints `/api/mobile/feed/*`.
 class MobileFeedApi {
   final ApiClient _client;
 
@@ -81,9 +79,7 @@ class MobileFeedApi {
     );
   }
 
-  /// Like / unlike / save — endpoints exposés par le plan mais placeholder
-  /// côté API (501). Les appelants UI doivent catcher [ApiException] et
-  /// afficher un message « Bientôt ».
+  /// Like / unlike / save — les appelants UI gèrent les erreurs réseau.
   Future<void> likeItem(String id) => _client.post('/mobile/feed/$id/like');
   Future<void> unlikeItem(String id) => _client.delete('/mobile/feed/$id/like');
   Future<void> saveItem(String id) => _client.post('/mobile/feed/$id/save');

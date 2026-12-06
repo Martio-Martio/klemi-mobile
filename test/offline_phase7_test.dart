@@ -170,7 +170,7 @@ void main() {
       await q.flush();
       expect(q.enAttente, 0);
       expect(appels, [
-        'POST /api/mobile/content/q-1/like',
+        'POST /api/mobile/feed/q-1/like',
         'POST /api/mobile/follows/c-1',
         'POST /api/mobile/feed/q-2/answer',
       ]);

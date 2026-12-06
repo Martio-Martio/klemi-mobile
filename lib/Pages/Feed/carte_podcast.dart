@@ -1,56 +1,101 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../Configuration/app_theme.dart';
 import '../../Models/feed_item.dart';
+import '../../Services/mobile_feed_api.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/commentaires_sheet.dart';
 
 /// 2.4 · Carte podcast à deux voix avec transcription synchronisée.
-/// La lecture est simulée (compteur) en attendant le lecteur audio réel.
+/// Le lecteur audio réel reste à brancher sur l'URL fournie par l'API.
 class CartePodcast extends StatefulWidget {
   final PodcastItem podcast;
   final String prochain;
+  final MobileFeedApi? api;
 
-  const CartePodcast({super.key, required this.podcast, required this.prochain});
+  const CartePodcast({super.key, required this.podcast, required this.prochain, this.api});
 
   @override
   State<CartePodcast> createState() => _CartePodcastState();
 }
 
 class _CartePodcastState extends State<CartePodcast> {
-  bool _lecture = false;
-  int _positionMs = 192000; // 03:12 pour la démo
-  Timer? _timer;
+  bool _aime = false;
+  bool _garde = false;
+  bool _sauvegardeEnCours = false;
+  int _positionMs = 0;
+  late int _likes = widget.podcast.likes;
+  late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
+
+  Future<void> _toggleLike() async {
+    final etaitAime = _aime;
+    setState(() {
+      _aime = !_aime;
+      _likes += _aime ? 1 : -1;
+    });
+    try {
+      if (etaitAime) {
+        await _api.unlikeItem(widget.podcast.id);
+      } else {
+        await _api.likeItem(widget.podcast.id);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _aime = etaitAime;
+        _likes = widget.podcast.likes + (etaitAime ? 1 : 0);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de modifier le like pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _garder() async {
+    if (_garde || _sauvegardeEnCours) return;
+    setState(() => _sauvegardeEnCours = true);
+    try {
+      await _api.saveItem(widget.podcast.id);
+      if (!mounted) return;
+      setState(() => _garde = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Podcast ajouté à ta bibliothèque.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de garder ce podcast pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sauvegardeEnCours = false);
+    }
+  }
 
   static const _barres = [
     18, 30, 44, 26, 52, 38, 20, 46, 56, 34, 24, 48, 30, 40, 54, 22, 36, 50, 28, 44,
     18, 32, 46, 26, 40, 20, 34, 48, 30, 22,
   ];
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+  void _indisponible(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
   }
 
   void _basculer() {
-    setState(() => _lecture = !_lecture);
-    _timer?.cancel();
-    if (_lecture) {
-      _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        setState(() {
-          _positionMs += 500;
-          if (_positionMs >= widget.podcast.dureeSec * 1000) {
-            _positionMs = widget.podcast.dureeSec * 1000;
-            _lecture = false;
-            _timer?.cancel();
-          }
-        });
-      });
-    }
+    _indisponible('La lecture audio arrive bientôt.');
   }
 
   void _decaler(int ms) {
@@ -66,26 +111,51 @@ class _CartePodcastState extends State<CartePodcast> {
 
   int get _ligneActive {
     final t = widget.podcast.transcript;
-    // Démo : la ligne active tourne sur le transcript pour illustrer la synchro.
-    final relatif = (_positionMs ~/ 10000) % t.length;
-    return relatif;
+    if (t.isEmpty) return -1;
+    var active = 0;
+    for (var i = 0; i < t.length; i++) {
+      if (t[i].debutMs > _positionMs) break;
+      active = i;
+    }
+    return active;
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.podcast;
     final total = p.dureeSec * 1000;
-    final lues = (_barres.length * _positionMs / total).round();
+    final lues = total <= 0 ? 0 : (_barres.length * _positionMs / total).round();
 
     return CarteFeed(
       item: p,
       prochain: widget.prochain,
       couleurAccent: AppTheme.bleu,
       actions: [
-        ActionRail(Icons.favorite_border, formatCompteur(p.likes)),
-        ActionRail(Icons.chat_bubble_outline, 'Avis', onTap: () => ouvrirCommentaires(context)),
-        const ActionRail(Icons.bookmark_border, 'Garder'),
-        const ActionRail(Icons.ios_share, 'Partager'),
+        ActionRail(
+          _aime ? Icons.favorite : Icons.favorite_border,
+          formatCompteur(_likes),
+          onTap: _toggleLike,
+        ),
+        ActionRail(
+          Icons.chat_bubble_outline,
+          'Avis',
+          onTap: () => ouvrirCommentaires(
+            context,
+            titre: p.titre,
+            contentId: p.id,
+            type: TypeContenu.podcast,
+          ),
+        ),
+        ActionRail(
+          _garde ? Icons.bookmark : Icons.bookmark_border,
+          _garde ? 'Gardé' : 'Garder',
+          onTap: _garder,
+        ),
+        ActionRail(
+          Icons.ios_share,
+          'Partager',
+          onTap: () => _indisponible('Le partage natif arrive bientôt.'),
+        ),
       ],
       contenu: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -173,7 +243,10 @@ class _CartePodcastState extends State<CartePodcast> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _Petit(libelle: '1×', onTap: () {}),
+                    _Petit(
+                      libelle: '1×',
+                      onTap: () => _indisponible('Le changement de vitesse arrive bientôt.'),
+                    ),
                     IconButton(
                       tooltip: 'Reculer de 15 s',
                       onPressed: () => _decaler(-15000),
@@ -186,8 +259,7 @@ class _CartePodcastState extends State<CartePodcast> {
                         width: 64,
                         height: 64,
                         decoration: const BoxDecoration(color: AppTheme.bleu, shape: BoxShape.circle),
-                        child: Icon(_lecture ? Icons.pause : Icons.play_arrow,
-                            size: 32, color: AppTheme.navy),
+                        child: const Icon(Icons.play_arrow, size: 32, color: AppTheme.navy),
                       ),
                     ),
                     IconButton(
@@ -195,7 +267,10 @@ class _CartePodcastState extends State<CartePodcast> {
                       onPressed: () => _decaler(15000),
                       icon: const Icon(Icons.forward_10, size: 28, color: AppTheme.navy),
                     ),
-                    _Petit(icone: Icons.download_outlined, onTap: () {}),
+                    _Petit(
+                      icone: Icons.download_outlined,
+                      onTap: () => _indisponible('Le téléchargement arrive bientôt.'),
+                    ),
                   ],
                 ),
               ],

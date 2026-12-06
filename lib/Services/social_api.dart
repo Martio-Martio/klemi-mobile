@@ -1,4 +1,5 @@
 import '../Configuration/api_client.dart';
+import '../Models/feed_item.dart';
 import '../Models/social.dart';
 
 /// Wrapper des 5 modules sociaux côté API (`creators`, `follows`,
@@ -6,7 +7,7 @@ import '../Models/social.dart';
 /// notifications. On regroupe tout dans une seule façade pour simplifier
 /// l'injection côté UI.
 
-/// Résultat paginé de `GET /mobile/content/:id/comments`.
+/// Résultat paginé de `GET /mobile/content/:type/:id/comments`.
 class PageCommentaires {
   final List<Commentaire> commentaires;
   final String? curseurSuivant;
@@ -99,19 +100,20 @@ class SocialApi {
   // ─── Content-likes ─────────────────────────────────────────────────────
 
   Future<void> likeItem(String contentId) =>
-      _client.post('/mobile/content/$contentId/like');
+      _client.post('/mobile/feed/$contentId/like');
 
   Future<void> unlikeItem(String contentId) =>
-      _client.delete('/mobile/content/$contentId/like');
+      _client.delete('/mobile/feed/$contentId/like');
 
   // ─── Content-comments ──────────────────────────────────────────────────
 
   Future<PageCommentaires> listComments(
     String contentId, {
+    TypeContenu type = TypeContenu.quiz,
     String? cursor,
     int limit = 20,
   }) async {
-    final reponse = await _client.get('/mobile/content/$contentId/comments', query: {
+    final reponse = await _client.get('/mobile/content/${type.name}/$contentId/comments', query: {
       'limit': limit,
       'cursor': ?cursor,
     }) as Map<String, dynamic>;
@@ -126,9 +128,14 @@ class SocialApi {
     );
   }
 
-  Future<Commentaire> postComment(String contentId, String texte, {String? parentId}) async {
+  Future<Commentaire> postComment(
+    String contentId,
+    String texte, {
+    TypeContenu type = TypeContenu.quiz,
+    String? parentId,
+  }) async {
     final reponse = await _client.post(
-      '/mobile/content/$contentId/comments',
+      '/mobile/content/${type.name}/$contentId/comments',
       body: {
         'texte': texte,
         'parentId': ?parentId,

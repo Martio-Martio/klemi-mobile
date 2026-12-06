@@ -1,0 +1,11 @@
+appId: com.klemi.app
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Génération terminée"
+    timeout: 60000
+- tapOn: "Génération terminée"
+- tapOn: "Ouvrir"
+- extendedWaitUntil:
+    visible: "Question suivante|Question 1.*|Commentaires"
+    timeout: 60000

@@ -106,14 +106,14 @@ void main() {
       await api.likeItem('q-1');
       await api.unlikeItem('q-1');
       expect(appels, [
-        'POST /api/mobile/content/q-1/like',
-        'DELETE /api/mobile/content/q-1/like',
+        'POST /api/mobile/feed/q-1/like',
+        'DELETE /api/mobile/feed/q-1/like',
       ]);
     });
 
     test('listComments parse items + nextCursor + total', () async {
       final api = SocialApi(clientAvec((r) {
-        expect(r.url.path, '/api/mobile/content/q-1/comments');
+        expect(r.url.path, '/api/mobile/content/quiz/q-1/comments');
         return http.Response(
           jsonEncode({
             'items': [
@@ -149,7 +149,7 @@ void main() {
         );
       }));
       final c = await api.postComment('q-1', 'Super', parentId: 'c-root');
-      expect(req.url.path, '/api/mobile/content/q-1/comments');
+      expect(req.url.path, '/api/mobile/content/quiz/q-1/comments');
       expect(jsonDecode(req.body), {'texte': 'Super', 'parentId': 'c-root'});
       expect(c.id, 'c-new');
       expect(c.auteur, '@me');

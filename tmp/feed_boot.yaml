@@ -1,0 +1,7 @@
+appId: com.klemi.app
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Feed"
+    timeout: 60000
+- assertVisible: "Pour toi"

@@ -153,7 +153,7 @@ class _AppShellState extends State<AppShell> {
     if (decision.destination == DestinationPush.commentaires) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ouvrirCommentaires(context, titre: item.titre, contentId: id);
+        ouvrirCommentaires(context, titre: item.titre, contentId: id, type: item.type);
       });
     }
   }

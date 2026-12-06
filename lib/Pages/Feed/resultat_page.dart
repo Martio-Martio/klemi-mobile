@@ -9,13 +9,27 @@ import '../../Widgets/klemi_widgets.dart';
 
 /// 2.2 · Résultat de la série + progression (points, streak, niveau).
 class ResultatPage extends StatelessWidget {
-  const ResultatPage({super.key});
+  final int? bonnesReponses;
+  final int? questions;
+  final int? pointsGagnes;
+
+  const ResultatPage({
+    super.key,
+    this.bonnesReponses,
+    this.questions,
+    this.pointsGagnes,
+  });
 
   @override
   Widget build(BuildContext context) {
     final etat = context.watch<AppState>();
-    final score = etat.bonnesReponsesSerie / etat.questionsSerie;
-    final progression = etat.points / etat.pointsNiveauSuivant;
+    final bonnes = bonnesReponses ?? etat.bonnesReponsesSerie;
+    final total = questions ?? etat.questionsSerie;
+    final pointsSerie = pointsGagnes ?? 0;
+    final score = total > 0 ? bonnes / total : 0.0;
+    final progression = etat.pointsNiveauSuivant > 0
+        ? etat.points / etat.pointsNiveauSuivant
+        : 0.0;
 
     return Scaffold(
       body: SafeArea(
@@ -25,13 +39,22 @@ class ResultatPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const BoutonRetour(),
-                  Text('Série terminée · ${etat.questionsSerie} questions',
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Série terminée · $total questions',
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
                       style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.texteSecondaire)),
-                  const SizedBox(width: 44),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.texteSecondaire,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 52),
                 ],
               ),
               const SizedBox(height: 18),
@@ -55,16 +78,16 @@ class ResultatPage extends StatelessWidget {
                                   fontFamily: 'Lato', fontWeight: FontWeight.w800, color: AppTheme.navy),
                               children: [
                                 TextSpan(
-                                    text: '${etat.bonnesReponsesSerie}',
+                                    text: '$bonnes',
                                     style: const TextStyle(fontSize: 54, letterSpacing: -2)),
                                 TextSpan(
-                                    text: '/${etat.questionsSerie}',
+                                    text: '/$total',
                                     style: const TextStyle(fontSize: 26, color: AppTheme.texteDiscret)),
                               ],
                             ),
                           ),
-                          const Text('+160 pts',
-                              style: TextStyle(
+                          Text('+$pointsSerie pts',
+                              style: const TextStyle(
                                   fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.orangeFonce)),
                         ],
                       ),
@@ -73,12 +96,12 @@ class ResultatPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              Text('I ni baara, Aminata !',
+              Text('Série terminée !',
                   textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 6),
-              const Text('Tu fais mieux que 72 % des élèves de 3e sur cette série.',
+              Text('$bonnes bonnes réponses sur $total.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14, color: AppTheme.texteSecondaire)),
+                  style: const TextStyle(fontSize: 14, color: AppTheme.texteSecondaire)),
               const SizedBox(height: 22),
               Row(
                 children: [
@@ -86,12 +109,13 @@ class ResultatPage extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(child: _Stat(_milliers(etat.points), 'points totaux')),
                   const SizedBox(width: 10),
-                  const Expanded(child: _Stat('#12', 'classe · Askia')),
+                  Expanded(child: _Stat('${(score * 100).round()} %', 'de réussite')),
                 ],
               ),
               const SizedBox(height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                runSpacing: 4,
                 children: [
                   Text('Niveau ${etat.niveau} · ${etat.nomNiveau}',
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -113,21 +137,23 @@ class ResultatPage extends StatelessWidget {
               CarteBlanche(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('2 questions à revoir',
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                        Text('Q3 · Q7',
-                            style: TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.rougeFonce)),
-                      ],
-                    ),
-                    SizedBox(height: 6),
+                  children: [
                     Text(
-                      'Klemi a ajouté une fiche « Kankou Moussa et Tombouctou » à ton feed pour combler ces lacunes.',
-                      style: TextStyle(fontSize: 13, height: 1.5, color: AppTheme.texteSecondaire),
+                      total - bonnes == 0
+                          ? 'Aucune question à revoir'
+                          : '${total - bonnes} questions à revoir',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      total - bonnes == 0
+                          ? 'Tu as répondu correctement à toutes les questions de cette session.'
+                          : 'Rejoue le quiz pour retravailler les notions que tu as manquées.',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: AppTheme.texteSecondaire,
+                      ),
                     ),
                   ],
                 ),
@@ -143,7 +169,14 @@ class ResultatPage extends StatelessWidget {
               KlemiBoutonSecondaire(
                 libelle: 'Partager mon score sur WhatsApp',
                 icone: Icons.ios_share,
-                onPressed: () {},
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Le partage natif arrive bientôt.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
               ),
             ],
           ),

@@ -138,7 +138,17 @@ class _MesCoursPageState extends State<MesCoursPage> {
                 child: Text('Rejoindre une autre classe avec un code établissement',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
               ),
-              TextButton(onPressed: () {}, child: const Text('Entrer le code')),
+              TextButton(
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('La gestion des classes arrive bientôt.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+                child: const Text('Entrer le code'),
+              ),
             ],
           ),
         ),

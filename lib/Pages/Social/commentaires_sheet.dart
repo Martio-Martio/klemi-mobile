@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../Configuration/app_theme.dart';
 import '../../Data/mock_social.dart';
+import '../../Models/feed_item.dart';
 import '../../Models/social.dart';
 import '../../Services/api_exception.dart';
 import '../../Services/social_api.dart';
@@ -9,12 +10,12 @@ import '../../Widgets/klemi_widgets.dart';
 
 /// Feuille de commentaires ouverte depuis le rail d'une carte du feed.
 /// Si [contentId] est fourni, charge les commentaires via l'API ; sinon
-/// retombe sur les données de démo (utile tant que l'API n'est pas branchée
-/// ou pour la carte podcast qui n'a pas encore d'ID connu).
+/// retombe sur les données de démo.
 Future<void> ouvrirCommentaires(
   BuildContext context, {
   String? titre,
   String? contentId,
+  TypeContenu type = TypeContenu.quiz,
   SocialApi? api,
 }) {
   return showModalBottomSheet(
@@ -24,15 +25,26 @@ Future<void> ouvrirCommentaires(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => _CommentairesSheet(titre: titre, contentId: contentId, api: api),
+    builder: (_) => _CommentairesSheet(
+      titre: titre,
+      contentId: contentId,
+      type: type,
+      api: api,
+    ),
   );
 }
 
 class _CommentairesSheet extends StatefulWidget {
   final String? titre;
   final String? contentId;
+  final TypeContenu type;
   final SocialApi? api;
-  const _CommentairesSheet({this.titre, this.contentId, this.api});
+  const _CommentairesSheet({
+    this.titre,
+    this.contentId,
+    this.type = TypeContenu.quiz,
+    this.api,
+  });
 
   @override
   State<_CommentairesSheet> createState() => _CommentairesSheetState();
@@ -40,6 +52,7 @@ class _CommentairesSheet extends StatefulWidget {
 
 class _CommentairesSheetState extends State<_CommentairesSheet> {
   List<Commentaire> _liste = const [];
+  int _total = 0;
   final _saisie = TextEditingController();
   bool _chargement = true;
   bool _envoi = false;
@@ -65,15 +78,17 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
       // Pas d'ID → fallback mock (comportement historique).
       setState(() {
         _liste = List.of(commentairesDemo);
+        _total = _liste.length;
         _chargement = false;
       });
       return;
     }
     try {
-      final page = await _api.listComments(id);
+      final page = await _api.listComments(id, type: widget.type);
       if (!mounted) return;
       setState(() {
         _liste = page.commentaires;
+        _total = page.total;
         _chargement = false;
       });
     } on ApiException catch (e) {
@@ -87,6 +102,7 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
       if (!mounted) return;
       setState(() {
         _liste = List.of(commentairesDemo);
+        _total = _liste.length;
         _chargement = false;
       });
     }
@@ -98,27 +114,34 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
     _saisie.clear();
     final id = widget.contentId;
     if (id == null) {
-      setState(() => _liste = [
-            ..._liste,
-            Commentaire(auteur: '@aminata_t', initiales: 'AT', texte: t, ilYA: 'à l\'instant'),
-          ]);
+      setState(() {
+        _liste = [
+          ..._liste,
+          Commentaire(auteur: '@aminata_t', initiales: 'AT', texte: t, ilYA: 'à l\'instant'),
+        ];
+        _total++;
+      });
       return;
     }
     // Optimiste : ajouter localement puis remplacer par la réponse serveur.
     final local = Commentaire(auteur: '@aminata_t', initiales: 'AT', texte: t, ilYA: 'à l\'instant');
     setState(() {
       _liste = [..._liste, local];
+      _total++;
       _envoi = true;
     });
     try {
-      final confirme = await _api.postComment(id, t);
+      final confirme = await _api.postComment(id, t, type: widget.type);
       if (!mounted) return;
       setState(() {
         _liste = [..._liste.where((c) => c != local), confirme];
       });
     } on ApiException catch (e) {
       if (!mounted) return;
-      setState(() => _liste = _liste.where((c) => c != local).toList());
+      setState(() {
+        _liste = _liste.where((c) => c != local).toList();
+        _total--;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
       );
@@ -151,13 +174,26 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
               child: Row(
                 children: [
-                  Text('${_liste.length} commentaires',
+                  Text('$_total commentaires',
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  const Spacer(),
-                  const Icon(Icons.verified_outlined, size: 16, color: AppTheme.vertFonce),
-                  const SizedBox(width: 4),
-                  const Text("Modérés par l'enseignant",
-                      style: TextStyle(fontSize: 12, color: AppTheme.texteSecondaire)),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Icon(Icons.verified_outlined, size: 16, color: AppTheme.vertFonce),
+                        SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            "Modérés par l'enseignant",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: AppTheme.texteSecondaire),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -58,9 +58,13 @@ class CarteFeed extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const Icon(Icons.keyboard_arrow_up, size: 16, color: AppTheme.texteDiscret),
-                  Text(
-                    'Glisse vers le haut · $prochain',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.texteDiscret),
+                  Flexible(
+                    child: Text(
+                      'Glisse vers le haut · $prochain',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: AppTheme.texteDiscret),
+                    ),
                   ),
                 ],
               ),
@@ -97,7 +101,15 @@ class _Rail extends StatelessWidget {
         InkWell(
           onTap: () {
             final c = createurs.where((x) => x.pseudo == item.auteur.pseudo);
-            if (c.isEmpty) return;
+            if (c.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Ce profil créateur n’est pas encore disponible.'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+              return;
+            }
             Navigator.of(context).push(routeGlissante(ProfilCreateurPage(createur: c.first)));
           },
           customBorder: const CircleBorder(),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../Configuration/app_theme.dart';
 import '../../Models/feed_item.dart';
+import '../../Services/mobile_feed_api.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/commentaires_sheet.dart';
@@ -10,8 +11,9 @@ import '../Social/commentaires_sheet.dart';
 class CarteFiche extends StatefulWidget {
   final FicheItem fiche;
   final String prochain;
+  final MobileFeedApi? api;
 
-  const CarteFiche({super.key, required this.fiche, required this.prochain});
+  const CarteFiche({super.key, required this.fiche, required this.prochain, this.api});
 
   @override
   State<CarteFiche> createState() => _CarteFicheState();
@@ -19,6 +21,122 @@ class CarteFiche extends StatefulWidget {
 
 class _CarteFicheState extends State<CarteFiche> {
   int _onglet = 0;
+  bool _aime = false;
+  bool _garde = false;
+  bool _sauvegardeEnCours = false;
+  late int _likes = widget.fiche.likes;
+  late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
+
+  Future<void> _toggleLike() async {
+    final etaitAime = _aime;
+    setState(() {
+      _aime = !_aime;
+      _likes += _aime ? 1 : -1;
+    });
+    try {
+      if (etaitAime) {
+        await _api.unlikeItem(widget.fiche.id);
+      } else {
+        await _api.likeItem(widget.fiche.id);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _aime = etaitAime;
+        _likes = widget.fiche.likes + (etaitAime ? 1 : 0);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de modifier le like pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _garder() async {
+    if (_garde || _sauvegardeEnCours) return;
+    setState(() => _sauvegardeEnCours = true);
+    try {
+      await _api.saveItem(widget.fiche.id);
+      if (!mounted) return;
+      setState(() => _garde = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Fiche ajoutée à ta bibliothèque.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de garder cette fiche pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sauvegardeEnCours = false);
+    }
+  }
+
+  void _indisponible(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
+  void _ouvrirFicheComplete() {
+    final f = widget.fiche;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.beige,
+      builder: (context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.85,
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      f.titre,
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Fermer',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _Essentiel(f),
+              const SizedBox(height: 20),
+              const Text(
+                'Toutes les dates clés',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              _Dates(f),
+              const SizedBox(height: 20),
+              const Text(
+                'Lexique',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              _Lexique(f),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,11 +146,36 @@ class _CarteFicheState extends State<CarteFiche> {
       prochain: widget.prochain,
       couleurAccent: AppTheme.vert,
       actions: [
-        ActionRail(Icons.favorite_border, formatCompteur(f.likes)),
-        const ActionRail(Icons.volume_up_outlined, 'Écouter'),
-        ActionRail(Icons.chat_bubble_outline, 'Avis', onTap: () => ouvrirCommentaires(context)),
-        const ActionRail(Icons.bookmark_border, 'Garder'),
-        const ActionRail(Icons.download_outlined, 'PDF'),
+        ActionRail(
+          _aime ? Icons.favorite : Icons.favorite_border,
+          formatCompteur(_likes),
+          onTap: _toggleLike,
+        ),
+        ActionRail(
+          Icons.volume_up_outlined,
+          'Écouter',
+          onTap: () => _indisponible('La lecture audio de cette fiche arrive bientôt.'),
+        ),
+        ActionRail(
+          Icons.chat_bubble_outline,
+          'Avis',
+          onTap: () => ouvrirCommentaires(
+            context,
+            titre: f.titre,
+            contentId: f.id,
+            type: TypeContenu.fiche,
+          ),
+        ),
+        ActionRail(
+          _garde ? Icons.bookmark : Icons.bookmark_border,
+          _garde ? 'Gardé' : 'Garder',
+          onTap: _garder,
+        ),
+        ActionRail(
+          Icons.download_outlined,
+          'PDF',
+          onTap: () => _indisponible('L’export PDF arrive bientôt.'),
+        ),
       ],
       contenu: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,7 +247,9 @@ class _CarteFicheState extends State<CarteFiche> {
                   iconeADroite: false,
                   couleur: AppTheme.vert,
                   hauteur: 46,
-                  onPressed: () {},
+                  onPressed: () => _indisponible(
+                    'La génération d’un quiz depuis cette fiche arrive bientôt.',
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -112,7 +257,7 @@ class _CarteFicheState extends State<CarteFiche> {
                 child: KlemiBoutonSecondaire(
                   libelle: 'Fiche complète',
                   hauteur: 46,
-                  onPressed: () {},
+                  onPressed: _ouvrirFicheComplete,
                 ),
               ),
             ],

@@ -5,7 +5,6 @@ import '../../Configuration/app_theme.dart';
 import '../../Models/feed_item.dart';
 import '../../Providers/app_state.dart';
 import '../../Services/mobile_feed_api.dart';
-import '../../Services/social_api.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/commentaires_sheet.dart';
@@ -31,20 +30,27 @@ class CarteQuiz extends StatefulWidget {
 }
 
 class _CarteQuizState extends State<CarteQuiz> {
+  late QuizItem _quiz = widget.quiz;
   int? _choix;
   String? _explicationServeur;
   int? _pointsGagnesServeur;
   bool _envoiEnCours = false;
+  bool _chargementSuivant = false;
+  bool _erreurChargement = false;
   bool _aime = false;
+  bool _garde = false;
+  bool _sauvegardeEnCours = false;
+  int _bonnesReponses = 0;
+  int _questionsRepondues = 0;
+  int _pointsSerie = 0;
   late int _likes = widget.quiz.likes;
 
   late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
-  late final SocialApi _social = SocialApi();
 
   bool get _repondu => _choix != null;
-  bool get _bonne => _choix == widget.quiz.bonneReponse;
+  bool get _bonne => _choix == _quiz.bonneReponse;
   int get _points => _pointsGagnesServeur ?? (_bonne ? 20 : 0);
-  String get _explication => _explicationServeur ?? widget.quiz.explication;
+  String get _explication => _explicationServeur ?? _quiz.explication;
 
   Future<void> _repondre(int i) async {
     if (_repondu || _envoiEnCours) return;
@@ -58,11 +64,14 @@ class _CarteQuizState extends State<CarteQuiz> {
 
     final etat = context.read<AppState>();
     try {
-      final reponse = await _api.answerQuiz(widget.quiz.id, i);
+      final reponse = await _api.answerQuiz(_quiz.id, i);
       if (!mounted) return;
       setState(() {
         _explicationServeur = reponse.explication;
         _pointsGagnesServeur = reponse.pointsGagnes;
+        _questionsRepondues++;
+        if (reponse.correct) _bonnesReponses++;
+        _pointsSerie += reponse.pointsGagnes;
         _envoiEnCours = false;
       });
       if (reponse.pointsGagnes > 0) etat.ajouterPoints(reponse.pointsGagnes);
@@ -70,8 +79,38 @@ class _CarteQuizState extends State<CarteQuiz> {
       // Mode offline, backend indisponible, ou ApiClient pas encore branché
       // (contexte test) : on tombe en fallback local — jamais bloquer l'UX.
       if (!mounted) return;
-      setState(() => _envoiEnCours = false);
+      setState(() {
+        _envoiEnCours = false;
+        _questionsRepondues++;
+        if (_bonne) _bonnesReponses++;
+        if (_bonne) _pointsSerie += 20;
+      });
       if (_bonne) etat.ajouterPoints(20);
+    }
+  }
+
+  Future<void> _questionSuivante() async {
+    if (_chargementSuivant) return;
+    setState(() {
+      _chargementSuivant = true;
+      _erreurChargement = false;
+    });
+    try {
+      final item = await _api.fetchOne(_quiz.id);
+      if (!mounted) return;
+      setState(() {
+        _quiz = item as QuizItem;
+        _choix = null;
+        _explicationServeur = null;
+        _pointsGagnesServeur = null;
+        _chargementSuivant = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _chargementSuivant = false;
+        _erreurChargement = true;
+      });
     }
   }
 
@@ -84,22 +123,52 @@ class _CarteQuizState extends State<CarteQuiz> {
     });
     try {
       if (etaitAime) {
-        await _social.unlikeItem(widget.quiz.id);
+        await _api.unlikeItem(_quiz.id);
       } else {
-        await _social.likeItem(widget.quiz.id);
+        await _api.likeItem(_quiz.id);
       }
     } catch (_) {
       // Rollback silencieux — resync au prochain fetch du feed.
       if (!mounted) return;
       setState(() {
         _aime = etaitAime;
-        _likes = widget.quiz.likes + (etaitAime ? 1 : 0);
+        _likes = _quiz.likes + (etaitAime ? 1 : 0);
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de modifier le like pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
-  /// Actions sociales encore non livrées côté API (save/share). On informe
-  /// l'utilisateur sans échouer.
+  Future<void> _garder() async {
+    if (_garde || _sauvegardeEnCours) return;
+    setState(() => _sauvegardeEnCours = true);
+    try {
+      await _api.saveItem(_quiz.id);
+      if (!mounted) return;
+      setState(() => _garde = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Quiz ajouté à ta bibliothèque.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de garder ce quiz pour le moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sauvegardeEnCours = false);
+    }
+  }
+
   void _bientot(BuildContext context) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -112,7 +181,7 @@ class _CarteQuizState extends State<CarteQuiz> {
 
   @override
   Widget build(BuildContext context) {
-    final q = widget.quiz;
+    final q = _quiz;
     return CarteFeed(
       item: q,
       prochain: widget.prochain,
@@ -125,10 +194,19 @@ class _CarteQuizState extends State<CarteQuiz> {
         ),
         ActionRail(
           Icons.chat_bubble_outline,
-          '318',
-          onTap: () => ouvrirCommentaires(context, titre: q.titre, contentId: q.id),
+          'Avis',
+          onTap: () => ouvrirCommentaires(
+            context,
+            titre: q.titre,
+            contentId: q.id,
+            type: TypeContenu.quiz,
+          ),
         ),
-        ActionRail(Icons.bookmark_border, 'Garder', onTap: () => _bientot(context)),
+        ActionRail(
+          _garde ? Icons.bookmark : Icons.bookmark_border,
+          _garde ? 'Gardé' : 'Garder',
+          onTap: _garder,
+        ),
         ActionRail(Icons.ios_share, 'Partager', onTap: () => _bientot(context)),
       ],
       contenu: Column(
@@ -198,18 +276,34 @@ class _CarteQuizState extends State<CarteQuiz> {
                         color: AppTheme.texteCorps,
                         fontFamilyFallback: AppTheme.famillesSecours,
                       )),
+                  if (_erreurChargement) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Impossible de charger la question suivante. Réessaie.',
+                      style: TextStyle(fontSize: 13, color: AppTheme.rougeFonce),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   KlemiBouton(
-                    libelle: q.numero >= q.total ? 'Voir le résultat' : 'Question suivante',
+                    libelle: _chargementSuivant
+                        ? 'Chargement…'
+                        : q.numero >= q.total
+                            ? 'Voir le résultat'
+                            : 'Question suivante',
                     icone: Icons.arrow_forward,
                     couleur: AppTheme.orange,
                     hauteur: 46,
                     onPressed: () {
-                      if (q.numero >= q.total || q.numero == 3) {
-                        // Démo : la 3e question clôt la série pour montrer l'écran résultat.
-                        Navigator.of(context).push(routeGlissante(const ResultatPage()));
+                      if (q.numero >= q.total) {
+                        Navigator.of(context).push(
+                          routeGlissante(ResultatPage(
+                            bonnesReponses: _bonnesReponses,
+                            questions: _questionsRepondues,
+                            pointsGagnes: _pointsSerie,
+                          )),
+                        );
                       } else {
-                        widget.onSuivant();
+                        _questionSuivante();
                       }
                     },
                   ),

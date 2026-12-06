@@ -31,7 +31,17 @@ class AbonnementsPage extends StatelessWidget {
           children: [
             Text('${suivis.length} abonnements',
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-            TextButton(onPressed: () {}, child: const Text('Gérer')),
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('La gestion des abonnements arrive bientôt.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+              child: const Text('Gérer'),
+            ),
           ],
         ),
         SizedBox(
