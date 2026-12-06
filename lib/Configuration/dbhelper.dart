@@ -12,7 +12,7 @@ class DBHelper {
     return _database;
   }
 
-  initDatabase() async {
+  Future<Database> initDatabase() async {
     io.Directory directory = await getApplicationDocumentsDirectory();
     String path = join(directory.path, 'doma.db');
     // var db = await openDatabase(path, version: 1, onCreate: _onCreer);
