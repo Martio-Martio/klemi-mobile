@@ -181,12 +181,6 @@ class _CreerPageState extends State<CreerPage> {
                   Icons.photo_camera_outlined,
                   disponible: _type != TypeContenu.podcast,
                 ),
-                _carteSource(
-                  'youtube',
-                  'YouTube',
-                  'Lien vidéo',
-                  Icons.smart_display_outlined,
-                ),
                 _carteSource('text', 'Texte', 'Coller ou dicter', Icons.notes),
               ],
             ),

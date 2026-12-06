@@ -12,6 +12,7 @@ import 'package:klemi/Pages/Feed/feed_page.dart';
 import 'package:klemi/Providers/app_state.dart';
 import 'package:klemi/Repositories/feed_repository.dart';
 import 'package:klemi/Widgets/langue_widgets.dart';
+import 'package:klemi/main.dart';
 
 Widget _envelopper(Widget page) {
   return ChangeNotifierProvider(
@@ -35,6 +36,15 @@ void main() {
     // Force le repository en mode mock pour que la page feed affiche les
     // données de démo (indépendantes du réseau).
     FeedRepository.brancher(FeedRepository(utiliserMock: true));
+  });
+
+  testWidgets('MyApp démarre sans conflit de ScaffoldMessenger', (tester) async {
+    await tester.pumpWidget(MyApp(etat: AppState()));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MaterialApp), findsOneWidget);
   });
 
   testWidgets('Le choix de langue propose les cinq langues', (tester) async {

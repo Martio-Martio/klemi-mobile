@@ -301,6 +301,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
+  for (final type in ['Quiz', 'Fiche', 'Podcast']) {
+    testWidgets('$type masque la source YouTube', (tester) async {
+      await afficher(tester);
+      await choisirType(tester, type);
+
+      expect(find.text('YouTube'), findsNothing);
+      expect(find.text('Fichier'), findsOneWidget);
+      expect(find.text('Texte'), findsOneWidget);
+    });
+  }
+
   final casTexte = <(String, String, String)>[
     ('Quiz', 'Générer le quiz', 'quizTexte'),
     ('Fiche', 'Générer la fiche', 'ficheTexte'),
@@ -325,38 +336,6 @@ void main() {
         final appel = requetes.single;
         expect(appel.methode, cas.$3);
         expect((appel.source as SourceTexte).texte, 'La révolution de 1791');
-        expect(appel.langue, cas.$1 == 'Podcast' ? 'bm' : 'fr');
-      },
-    );
-  }
-
-  final casYoutube = <(String, String, String)>[
-    ('Quiz', 'Générer le quiz', 'quizYoutube'),
-    ('Fiche', 'Générer la fiche', 'ficheYoutube'),
-    ('Podcast', 'Générer le podcast', 'podcast'),
-  ];
-  for (final cas in casYoutube) {
-    testWidgets(
-      '${cas.$1} depuis YouTube affiche le formulaire et envoie l’URL',
-      (tester) async {
-        final genere = await afficher(tester);
-        await choisirType(tester, cas.$1);
-        await choisirSource(tester, 'YouTube');
-
-        expect(find.byType(TextField), findsOneWidget);
-        await tester.enterText(
-          find.byType(TextField),
-          '  https://youtu.be/dQw4w9WgXcQ  ',
-        );
-        await soumettre(tester, cas.$2, genere);
-
-        expect(requetes, hasLength(1));
-        final appel = requetes.single;
-        expect(appel.methode, cas.$3);
-        expect(
-          (appel.source as SourceYoutube).url,
-          'https://youtu.be/dQw4w9WgXcQ',
-        );
         expect(appel.langue, cas.$1 == 'Podcast' ? 'bm' : 'fr');
       },
     );
@@ -458,15 +437,6 @@ void main() {
     await soumettreSansReponse(tester, 'Générer le quiz');
     expect(requetes, isEmpty);
     expect(find.textContaining('texte'), findsWidgets);
-  });
-
-  testWidgets('URL non YouTube ne lance aucune génération', (tester) async {
-    await afficher(tester);
-    await choisirSource(tester, 'YouTube');
-    await tester.enterText(find.byType(TextField), 'https://example.com/video');
-    await soumettreSansReponse(tester, 'Générer le quiz');
-    expect(requetes, isEmpty);
-    expect(find.textContaining('YouTube'), findsWidgets);
   });
 
   testWidgets('Fichier manquant ne lance aucune génération', (tester) async {
