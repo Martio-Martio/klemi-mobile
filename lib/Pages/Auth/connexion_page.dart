@@ -249,7 +249,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
               ] else ...[
                 const KlemiChamp(
                   etiquette: 'Adresse e‑mail',
-                  indice: 'aminata@exemple.ml',
+                  indice: 'nom@exemple.com',
                   type: TextInputType.emailAddress,
                 ),
                 const SizedBox(height: 14),

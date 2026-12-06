@@ -91,6 +91,7 @@ class _CreerPageState extends State<CreerPage> {
   Widget build(BuildContext context) {
     final etat = context.watch<AppState>();
     final langue = _langueEffective(etat);
+    final quota = etat.quotaPour(_type);
     return SafeArea(
       bottom: false,
       child: SingleChildScrollView(
@@ -102,30 +103,36 @@ class _CreerPageState extends State<CreerPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Créer', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.blanc,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppTheme.bordure),
-                    ),
-                    child: Text(
-                      '${etat.generationsRestantes} générations restantes',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.texteDiscret,
+                if (quota != null) ...[
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.blanc,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppTheme.bordure),
+                      ),
+                      child: Text(
+                        '${quota.restantes} ${switch (_type) {
+                          TypeContenu.quiz => 'quiz restants',
+                          TypeContenu.fiche => 'fiches restantes',
+                          TypeContenu.podcast => 'podcasts restants',
+                        }}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.texteDiscret,
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 12),

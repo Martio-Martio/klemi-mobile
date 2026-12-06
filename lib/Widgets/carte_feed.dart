@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../Configuration/app_theme.dart';
-import '../Data/mock_social.dart';
 import '../Models/feed_item.dart';
+import '../Models/social.dart';
 import '../Pages/Social/profil_createur_page.dart';
 import 'klemi_widgets.dart';
 
@@ -57,13 +57,20 @@ class CarteFeed extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.keyboard_arrow_up, size: 16, color: AppTheme.texteDiscret),
+                  const Icon(
+                    Icons.keyboard_arrow_up,
+                    size: 16,
+                    color: AppTheme.texteDiscret,
+                  ),
                   Flexible(
                     child: Text(
                       'Glisse vers le haut · $prochain',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: AppTheme.texteDiscret),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.texteDiscret,
+                      ),
                     ),
                   ),
                 ],
@@ -99,41 +106,57 @@ class _Rail extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
-          onTap: () {
-            final c = createurs.where((x) => x.pseudo == item.auteur.pseudo);
-            if (c.isEmpty) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Ce profil créateur n’est pas encore disponible.'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-              return;
-            }
-            Navigator.of(context).push(routeGlissante(ProfilCreateurPage(createur: c.first)));
-          },
+          onTap: item.auteur.id.isEmpty
+              ? null
+              : () {
+                  final auteur = item.auteur;
+                  Navigator.of(context).push(
+                    routeGlissante(
+                      ProfilCreateurPage(
+                        createur: Createur(
+                          id: auteur.id,
+                          pseudo: auteur.pseudo,
+                          nom: auteur.pseudo,
+                          etablissement: auteur.etablissement,
+                          initiales: auteur.initiales,
+                          abonnes: 0,
+                          contenus: 0,
+                          bio: '',
+                        ),
+                      ),
+                    ),
+                  );
+                },
           customBorder: const CircleBorder(),
           child: SizedBox(
-          width: 52,
-          height: 56,
-          child: Stack(
-            alignment: Alignment.topCenter,
-            children: [
-              Avatar(initiales: item.auteur.initiales, taille: 46, bordure: true),
-              Positioned(
-                bottom: 0,
-                child: Container(
-                  width: 18,
-                  height: 18,
-                  decoration: const BoxDecoration(
-                    color: AppTheme.navy,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.add, size: 13, color: AppTheme.blanc),
+            width: 52,
+            height: 56,
+            child: Stack(
+              alignment: Alignment.topCenter,
+              children: [
+                Avatar(
+                  initiales: item.auteur.initiales,
+                  taille: 46,
+                  bordure: true,
                 ),
-              ),
-            ],
-          ),
+                Positioned(
+                  bottom: 0,
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: const BoxDecoration(
+                      color: AppTheme.navy,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.add,
+                      size: 13,
+                      color: AppTheme.blanc,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -189,7 +212,11 @@ class _Legende extends StatelessWidget {
       children: [
         RichText(
           text: TextSpan(
-            style: const TextStyle(fontSize: 15, color: AppTheme.navy, fontFamily: 'Lato'),
+            style: const TextStyle(
+              fontSize: 15,
+              color: AppTheme.navy,
+              fontFamily: 'Lato',
+            ),
             children: [
               TextSpan(
                 text: item.auteur.pseudo,
@@ -207,7 +234,11 @@ class _Legende extends StatelessWidget {
           item.legende,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 14, height: 1.4, color: AppTheme.texteCorps),
+          style: const TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: AppTheme.texteCorps,
+          ),
         ),
         if (item.hashtags.isNotEmpty) ...[
           const SizedBox(height: 4),

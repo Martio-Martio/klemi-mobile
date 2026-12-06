@@ -1,12 +1,12 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code when working with code in this repository.
 
 ## Project
 
-Klemi Mobile — a Flutter app (package name `klemi`, Dart SDK `^3.9.2`) that replaces the old launcher-to-website setup with a native vertical "TikTok-style" feed of educational content: quizzes, revision sheets (`fiches`), and podcasts. The content is multilingual: French, English, Bamanankan, Soso, Pular.
+Klemi Mobile — a Flutter app (package name `klemi`, Dart SDK `^3.9.2`) with a native vertical feed of educational quizzes, revision sheets (`fiches`) and podcasts. Content supports French, English, Bamanankan, Soso and Pular.
 
-The reference design is the canvas **« Klemi Mobile — Feed »**. Screen numbers (1.1 → 3.4) from that canvas are referenced in page comments — when editing or adding a page, keep that numbering in sync so the mapping to the design stays legible.
+The reference design is the canvas **« Klemi Mobile — Feed »**. Screen numbers (1.1 → 3.4) from that canvas are referenced in page comments — keep that mapping in sync when editing or adding a page.
 
 ## Common commands
 
@@ -14,45 +14,52 @@ The reference design is the canvas **« Klemi Mobile — Feed »**. Screen numbe
 flutter pub get          # install dependencies
 flutter run              # run on the connected device/emulator (portrait only)
 flutter analyze          # static analysis (uses analysis_options.yaml)
-flutter test             # run widget tests under test/
-flutter test test/widget_test.dart -p "name of test"   # run a single test by name
-flutter pub run flutter_launcher_icons                 # regenerate app icons from assets/logos/K_white.png
+flutter test             # run all tests under test/
+flutter test test/feed_repository_test.dart
+flutter pub run flutter_launcher_icons
 ```
 
-`analysis_options.yaml` excludes `build/`, `android/`, `ios/`, `web/`, `windows/`, `macos/`, `linux/` from analysis — don't try to lint-fix anything under those directories.
+`analysis_options.yaml` excludes `build/`, `android/`, `ios/`, `web/`, `windows/`, `macos/` and `linux/` from analysis — do not lint-fix files under those directories.
 
 ## Architecture
 
 ### Entry point and shell
-- `lib/main.dart` locks orientation to portrait, configures `EasyLoading`, and wraps the app in a single `ChangeNotifierProvider<AppState>` before `MaterialApp`.
-- `lib/splash_screen.dart` triggers `AppState.charger()` (load persisted session) then routes to either `ConnexionPage` (not logged in) or `AppShell` (logged in).
-- `lib/Pages/app_shell.dart` is the authenticated shell: a bottom tab bar (`BarreNavigation`) with 5 slots — Feed · Explorer · Créer · Biblio · Profil — rendered inside an `IndexedStack` so tab state is preserved. The shell also owns a `ValueNotifier<ContenuResume?>` so Explorer can deep-link a piece of content into the Feed tab via `_ouvrirDansFeed`.
+- `lib/main.dart` locks portrait orientation, configures `EasyLoading`, connects the API callbacks and wraps the app in `ChangeNotifierProvider<AppState>`.
+- `lib/splash_screen.dart` restores the persisted session, loads the profile when authenticated, then routes to `ConnexionPage` or `AppShell`.
+- `lib/Pages/app_shell.dart` owns the five tabs — Feed, Explorer, Créer, Biblio, Profil — in an `IndexedStack`. It also owns content deep links and the global `SuiviJobsProvider` for asynchronous creations.
 
-### State
-- Single global store: `lib/Providers/app_state.dart` (`AppState extends ChangeNotifier`), consumed via `provider`. It persists a small subset to `SharedPreferences`: language id (`langue`), auth flag (`connecte`), study level (`niveau`), and the custom subjects list (`matieres`). The rest (points, streak, forfait, generations left, follows) lives in memory for the demo and is expected to come from the API later.
-- Two separate "niveau" concepts coexist on `AppState` and must not be conflated:
-  - `niveau` (int) + `nomNiveau` / `pointsNiveauSuivant` → gamification tier.
-  - `niveauEtudes` (`NiveauEtudes` enum from `Configuration/matieres.dart`) → school level (primaire, college, lycee, superieur, formation). This drives the default `matieres` list.
+### State and persistence
+- `lib/Providers/app_state.dart` is the global `ChangeNotifier`. Profile values start neutral and are populated from `GET /mobile/me`; logout clears user data and repositories.
+- `AuthStorage` stores access/refresh tokens with `flutter_secure_storage`. `SharedPreferences` stores lightweight preferences and JSON caches, never tokens.
+- `FeedRepository`, `ExplorerRepository`, `CoursRepository`, `ProfileRepository` and `BibliothequeRepository` own their respective API state, loading/error states and pagination.
+- Two separate “niveau” concepts coexist: `niveau` is the gamification tier, while `niveauEtudes` is the school level from `Configuration/matieres.dart`. Do not conflate them.
 
-### Content model and mock data
-- `lib/Models/feed_item.dart` defines the sealed-style hierarchy: `FeedItem` (abstract) → `QuizItem` / `FicheItem` / `PodcastItem`, keyed by `TypeContenu` enum. Each type has its own card page under `lib/Pages/Feed/` (`carte_quiz.dart`, `carte_fiche.dart`, `carte_podcast.dart`) rendered inside the feed scroller.
-- `lib/Models/social.dart` defines `Createur`, `ContenuResume`, `Cours`, `Commentaire`, `Notification` for the Explorer/Social surfaces.
-- All current data is stubbed: `lib/Data/mock_feed.dart` and `lib/Data/mock_social.dart`. These are marked as placeholders for a real API (`GET /feed` paginated by cursor, filtered by language). Treat them as fixtures — when wiring real endpoints, keep the model shapes stable so the UI doesn't need rewriting.
-- `lib/Configuration/api_url.dart` is intentionally empty. `lib/Configuration/dbhelper.dart` is legacy sqflite code carried over from a previous e-commerce project (tables like `panier`, `articleTendance`) — **it is not used by the Klemi feed UI**. Don't extend it; new persistence should go through `SharedPreferences` or a new layer.
+### API and content
+- `ApiClient` is the single HTTP entry point: bearer token, device/language headers, refresh/retry and `ApiException` parsing.
+- `ApiUrl.baseUrl` defaults to Railway dev and is overridden with `--dart-define=API_BASE_URL=…`.
+- `lib/Models/feed_item.dart` defines `FeedItem` → `QuizItem` / `FicheItem` / `PodcastItem`, including JSON round-trips for cached API responses. `PodcastItem.audioUrl` drives real playback through `just_audio`.
+- `lib/Models/social.dart` defines creator, content summary, course, comment and notification models parsed from API DTOs.
+- There are no production mock repositories or demo fallbacks. HTTP doubles and fixtures belong exclusively under `test/`.
+- `lib/Configuration/dbhelper.dart` is unused legacy sqflite code from an older project. Do not extend it.
 
-### Naming convention (important)
-The codebase mixes French and English deliberately: domain/UI names are **French** (`KlemiBouton`, `carte_feed.dart`, `creer_page.dart`, `matieres`, `forfait`, `suivis`, `connecte`, `langue`), framework primitives stay English. New code should follow this — don't rename existing French identifiers to English, and name new widgets/pages in French to match (`carte_*.dart` for feed cards, `*_page.dart` for routes, `KlemiXxx` for reusable widgets).
+### Offline behavior
+- `FeedRepository` persists at most 20 real API items per tab. `BibliothequeRepository` persists hydrated saved entries.
+- Cached responses may be shown after an API failure, with the error still exposed so the UI can mark them as potentially stale.
+- `OfflineQueue` persists and replays deferrable actions in order. Operations requiring a server result, such as quiz correction, must show an error and retry rather than fabricate success.
 
-Top-level directory names under `lib/` are PascalCase (`Pages/`, `Widgets/`, `Models/`, `Data/`, `Providers/`, `Configuration/`), while file names inside are snake_case. Keep that split.
+### Naming convention
+Domain and UI names are French (`KlemiBouton`, `carte_feed.dart`, `matieres`, `forfait`, `suivis`, `connecte`), while framework primitives stay English. Use `carte_*.dart` for feed cards, `*_page.dart` for routes and `KlemiXxx` for reusable widgets.
+
+Top-level directories under `lib/` are PascalCase; file names are snake_case.
 
 ### Design system
-- `lib/Configuration/app_theme.dart` is the single source of truth for colors, radii, and the Material 3 `ThemeData`. Palette: beige backgrounds, navy text, with accent colors `bleu` (actions), `orange` (quiz), `vert` (fiches/success), `rouge` (errors). Use the named constants (`AppTheme.bleu`, `AppTheme.navy`, `AppTheme.radiusCarte`) rather than hard-coded hex or magic numbers.
-- Font: **Lato** (bundled under `assets/fonts/Lato/`). Lato does not render the characters `ɛ ɔ ɓ ɗ ŋ` used by Bamanankan, Soso and Pular — any `Text` widget that may display translated content must set `fontFamilyFallback: AppTheme.famillesSecours` (which points to the bundled `NotoSansFallback`). This is easy to forget in new widgets.
-- Shared UI kit: `lib/Widgets/klemi_widgets.dart` (buttons, inputs, segments, chips, avatars), `barre_navigation.dart` (bottom tabs + `OngletApp` enum), `carte_feed.dart` (feed card frame with rail/caption/swipe), `ligne_contenu.dart`, `langue_widgets.dart` (language picker sheet). Prefer extending these over building ad-hoc widgets.
+- `lib/Configuration/app_theme.dart` is the source of truth for colors, radii and Material 3 `ThemeData`. Use named constants instead of new hard-coded values.
+- Lato does not render `ɛ ɔ ɓ ɗ ŋ`. Any `Text` that may display translated content must set `fontFamilyFallback: AppTheme.famillesSecours`.
+- Prefer extending `lib/Widgets/klemi_widgets.dart`, `barre_navigation.dart`, `carte_feed.dart`, `ligne_contenu.dart` and `langue_widgets.dart` over ad-hoc widgets.
 
 ### Languages
-`lib/Configuration/langues.dart` is the canonical list of content languages, each with a short `code` (FR, EN, BM, SO, FF), an **API id** (`fr`, `en`, `bm`, `sus`, `ful`), and a localized CTA label. When calling the (future) API, always use the `id` field, not `code`. `languesBientot` holds "coming soon" languages shown read-only in the UI.
+`lib/Configuration/langues.dart` is canonical. Use the API `id` (`fr`, `en`, `bm`, `sus`, `ful`), not the display `code`. Reading languages are restricted to fr/en; audio languages include all five. `languesBientot` contains read-only coming-soon languages.
 
 ## Branches
 
-`main` for PRs in this repo is `devJeanLouisAGOUSSI` (not `master`/`main`). Developer branches are named `dev<Name>` (e.g. `devYvesBoah`).
+The integration branch for PRs is `devJeanLouisAGOUSSI`. Developer branches are named `dev<Name>`.

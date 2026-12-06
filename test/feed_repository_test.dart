@@ -59,7 +59,7 @@ void main() {
         'nextCursor': 'c-1',
       },
     ]);
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
 
     final etat = await repo.amorcer(TabFeed.pourToi);
     expect(etat.items.length, 2);
@@ -82,7 +82,7 @@ void main() {
         'nextCursor': null,
       },
     ]);
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     final apresPage2 = await repo.pageSuivante(TabFeed.pourToi);
     expect(apresPage2.items.length, 3);
@@ -97,7 +97,7 @@ void main() {
         'nextCursor': null,
       },
     ]);
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     expect(repo.etat(TabFeed.pourToi).items.length, 1);
 
@@ -108,6 +108,28 @@ void main() {
     expect(notifie, isTrue);
   });
 
+  test('viderSession supprime les caches mémoire et persistés', () async {
+    final repo = FeedRepository(
+      api: apiAvecPages([
+        {
+          'items': [_quizJson('prive')],
+          'nextCursor': null,
+        },
+      ]),
+    );
+    await repo.amorcer(TabFeed.pourToi);
+    await Future<void>.delayed(Duration.zero);
+
+    await repo.viderSession();
+
+    expect(repo.etat(TabFeed.pourToi).items, isEmpty);
+    final preferences = await SharedPreferences.getInstance();
+    expect(
+      preferences.getKeys().where((cle) => cle.startsWith('feedCache_')),
+      isEmpty,
+    );
+  });
+
   test('assurerContenu : skip si déjà en cache', () async {
     final api = apiAvecPages([
       {
@@ -115,7 +137,7 @@ void main() {
         'nextCursor': null,
       },
     ]);
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     final res = await repo.assurerContenu('a');
     expect(res, isNotNull);
@@ -123,6 +145,27 @@ void main() {
     // Le mock a été pré-rempli avec 1 page uniquement : si assurerContenu
     // avait fetchOne, pages[1] n'existerait pas et on aurait crashé.
   });
+
+  test(
+    'assurerContenu : ajoute à Pour toi un item déjà chargé dans un autre onglet',
+    () async {
+      final api = apiAvecPages([
+        {
+          'items': [_quizJson('depuis-abonnements')],
+          'nextCursor': null,
+        },
+      ]);
+      final repo = FeedRepository(api: api);
+      await repo.amorcer(TabFeed.abonnements);
+
+      final res = await repo.assurerContenu('depuis-abonnements');
+
+      expect(res?.id, 'depuis-abonnements');
+      expect(repo.etat(TabFeed.pourToi).items.map((item) => item.id), [
+        'depuis-abonnements',
+      ]);
+    },
+  );
 
   test('assurerContenu : fetchOne et prepend quand absent', () async {
     var i = 0;
@@ -157,7 +200,7 @@ void main() {
         client: mock,
       ),
     );
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     final res = await repo.assurerContenu('nouveau');
     expect(res, isNotNull);
@@ -196,7 +239,7 @@ void main() {
         client: mock,
       ),
     );
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     final res = await repo.assurerContenu('disparu');
     expect(res, isNull);
@@ -205,7 +248,7 @@ void main() {
   });
 
   test('insererContenu ajoute un item connu une seule fois', () async {
-    final repo = FeedRepository(api: apiAvecPages([]), utiliserMock: false);
+    final repo = FeedRepository(api: apiAvecPages([]));
     final item = feedItemDepuisJson(_quizJson('nouveau'));
 
     repo.insererContenu(item);
@@ -225,7 +268,7 @@ void main() {
         'nextCursor': null,
       },
     ]);
-    final repo = FeedRepository(api: api, utiliserMock: false);
+    final repo = FeedRepository(api: api);
     await repo.amorcer(TabFeed.pourToi);
     expect(repo.etat(TabFeed.pourToi).items.first.id, 'a');
 

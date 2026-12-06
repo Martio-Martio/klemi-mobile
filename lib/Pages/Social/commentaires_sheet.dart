@@ -1,21 +1,20 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../Configuration/app_theme.dart';
-import '../../Data/mock_social.dart';
 import '../../Models/feed_item.dart';
 import '../../Models/social.dart';
+import '../../Providers/app_state.dart';
 import '../../Services/api_exception.dart';
 import '../../Services/social_api.dart';
 import '../../Widgets/klemi_widgets.dart';
 
-/// Feuille de commentaires ouverte depuis le rail d'une carte du feed.
-/// Si [contentId] est fourni, charge les commentaires via l'API ; sinon
-/// retombe sur les données de démo.
+/// Feuille de commentaires d'un contenu du feed.
 Future<void> ouvrirCommentaires(
   BuildContext context, {
   String? titre,
-  String? contentId,
-  TypeContenu type = TypeContenu.quiz,
+  required String contentId,
+  required TypeContenu type,
   SocialApi? api,
 }) {
   return showModalBottomSheet(
@@ -36,13 +35,13 @@ Future<void> ouvrirCommentaires(
 
 class _CommentairesSheet extends StatefulWidget {
   final String? titre;
-  final String? contentId;
+  final String contentId;
   final TypeContenu type;
   final SocialApi? api;
   const _CommentairesSheet({
     this.titre,
-    this.contentId,
-    this.type = TypeContenu.quiz,
+    required this.contentId,
+    required this.type,
     this.api,
   });
 
@@ -57,6 +56,8 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
   bool _chargement = true;
   bool _envoi = false;
   String? _erreur;
+  String? _curseur;
+  bool _chargementPlus = false;
 
   late final SocialApi _api = widget.api ?? SocialApi();
 
@@ -73,22 +74,17 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
   }
 
   Future<void> _chargerPage() async {
-    final id = widget.contentId;
-    if (id == null) {
-      // Pas d'ID → fallback mock (comportement historique).
-      setState(() {
-        _liste = List.of(commentairesDemo);
-        _total = _liste.length;
-        _chargement = false;
-      });
-      return;
-    }
+    setState(() {
+      _chargement = true;
+      _erreur = null;
+    });
     try {
-      final page = await _api.listComments(id, type: widget.type);
+      final page = await _api.listComments(widget.contentId, type: widget.type);
       if (!mounted) return;
       setState(() {
         _liste = page.commentaires;
         _total = page.total;
+        _curseur = page.curseurSuivant;
         _chargement = false;
       });
     } on ApiException catch (e) {
@@ -98,13 +94,36 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
         _chargement = false;
       });
     } catch (_) {
-      // ApiClient pas branché : fallback mock.
       if (!mounted) return;
       setState(() {
-        _liste = List.of(commentairesDemo);
-        _total = _liste.length;
+        _erreur = 'Une erreur inattendue est survenue.';
         _chargement = false;
       });
+    }
+  }
+
+  Future<void> _chargerPlus() async {
+    final curseur = _curseur;
+    if (curseur == null || _chargementPlus) return;
+    setState(() => _chargementPlus = true);
+    try {
+      final page = await _api.listComments(
+        widget.contentId,
+        type: widget.type,
+        cursor: curseur,
+      );
+      if (!mounted) return;
+      setState(() {
+        _liste = [..._liste, ...page.commentaires];
+        _curseur = page.curseurSuivant;
+        _chargementPlus = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _chargementPlus = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible de charger la suite.')),
+      );
     }
   }
 
@@ -113,18 +132,15 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
     if (t.isEmpty || _envoi) return;
     _saisie.clear();
     final id = widget.contentId;
-    if (id == null) {
-      setState(() {
-        _liste = [
-          ..._liste,
-          Commentaire(auteur: '@aminata_t', initiales: 'AT', texte: t, ilYA: 'à l\'instant'),
-        ];
-        _total++;
-      });
-      return;
-    }
-    // Optimiste : ajouter localement puis remplacer par la réponse serveur.
-    final local = Commentaire(auteur: '@aminata_t', initiales: 'AT', texte: t, ilYA: 'à l\'instant');
+    final etat = context.read<AppState>();
+    final local = Commentaire(
+      contentId: id,
+      contentType: widget.type,
+      auteur: etat.nom.isEmpty ? 'Moi' : etat.nom,
+      initiales: etat.initiales.isEmpty ? 'M' : etat.initiales,
+      texte: t,
+      createdAt: DateTime.now(),
+    );
     setState(() {
       _liste = [..._liste, local];
       _total++;
@@ -146,7 +162,14 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
         SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
       );
     } catch (_) {
-      // Pas d'API dispo : on garde l'ajout local.
+      if (!mounted) return;
+      setState(() {
+        _liste = _liste.where((c) => c != local).toList();
+        _total--;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Le commentaire n’a pas pu être publié.')),
+      );
     } finally {
       if (mounted) setState(() => _envoi = false);
     }
@@ -174,21 +197,33 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
               child: Row(
                 children: [
-                  Text('$_total commentaires',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text(
+                    '$_total commentaires',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        Icon(Icons.verified_outlined, size: 16, color: AppTheme.vertFonce),
+                        Icon(
+                          Icons.verified_outlined,
+                          size: 16,
+                          color: AppTheme.vertFonce,
+                        ),
                         SizedBox(width: 4),
                         Flexible(
                           child: Text(
                             "Modérés par l'enseignant",
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: AppTheme.texteSecondaire),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.texteSecondaire,
+                            ),
                           ),
                         ),
                       ],
@@ -200,38 +235,80 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
             const Divider(height: 1),
             Expanded(
               child: _chargement
-                  ? const Center(child: CircularProgressIndicator(color: AppTheme.bleu))
+                  ? const Center(
+                      child: CircularProgressIndicator(color: AppTheme.bleu),
+                    )
                   : (_erreur != null && _liste.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Text(
-                              'Impossible de charger les commentaires : ${_erreur!}',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
-                            ),
-                          ),
-                        )
-                      : (_liste.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'Sois le premier à commenter.',
-                                style: TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'Impossible de charger les commentaires : ${_erreur!}',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: AppTheme.texteSecondaire,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _chargerPage,
+                                    child: const Text('Réessayer'),
+                                  ),
+                                ],
                               ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-                              itemCount: _liste.length,
-                              separatorBuilder: (_, _) => const SizedBox(height: 14),
-                              itemBuilder: (_, i) => _Ligne(c: _liste[i]),
-                            ))),
+                            ),
+                          )
+                        : (_liste.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    'Sois le premier à commenter.',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: AppTheme.texteSecondaire,
+                                    ),
+                                  ),
+                                )
+                              : ListView.separated(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    12,
+                                    20,
+                                    12,
+                                  ),
+                                  itemCount:
+                                      _liste.length +
+                                      (_curseur == null ? 0 : 1),
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 14),
+                                  itemBuilder: (_, i) => i == _liste.length
+                                      ? TextButton(
+                                          onPressed: _chargementPlus
+                                              ? null
+                                              : _chargerPlus,
+                                          child: Text(
+                                            _chargementPlus
+                                                ? 'Chargement…'
+                                                : 'Voir plus',
+                                          ),
+                                        )
+                                      : _Ligne(c: _liste[i]),
+                                ))),
             ),
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
               child: Row(
                 children: [
-                  const Avatar(initiales: 'AT', couleur: AppTheme.bleu, taille: 36),
+                  Avatar(
+                    initiales: context.watch<AppState>().initiales.isEmpty
+                        ? 'M'
+                        : context.watch<AppState>().initiales,
+                    couleur: AppTheme.bleu,
+                    taille: 36,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
@@ -240,7 +317,10 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
                       onSubmitted: (_) => _envoyer(),
                       decoration: const InputDecoration(
                         hintText: 'Pose une question ou aide un camarade…',
-                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                       ),
                     ),
                   ),
@@ -248,7 +328,11 @@ class _CommentairesSheetState extends State<_CommentairesSheet> {
                   IconButton.filled(
                     onPressed: _envoyer,
                     style: IconButton.styleFrom(backgroundColor: AppTheme.navy),
-                    icon: const Icon(Icons.send, size: 18, color: AppTheme.blanc),
+                    icon: const Icon(
+                      Icons.send,
+                      size: 18,
+                      color: AppTheme.blanc,
+                    ),
                   ),
                 ],
               ),
@@ -269,8 +353,11 @@ class _Ligne extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Avatar(initiales: c.initiales, taille: 36,
-            couleur: c.enseignant ? AppTheme.orange : AppTheme.vert),
+        Avatar(
+          initiales: c.initiales,
+          taille: 36,
+          couleur: c.enseignant ? AppTheme.orange : AppTheme.vert,
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -278,21 +365,41 @@ class _Ligne extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text(c.auteur, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                  Text(
+                    c.auteur,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                   if (c.enseignant) ...[
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
                       decoration: BoxDecoration(
                         color: AppTheme.orange,
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Text('Enseignant',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+                      child: const Text(
+                        'Enseignant',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ],
                   const Spacer(),
-                  Text(c.ilYA, style: const TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+                  Text(
+                    c.ilYA,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 3),
@@ -300,12 +407,28 @@ class _Ligne extends StatelessWidget {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Icon(Icons.favorite_border, size: 14, color: AppTheme.texteDiscret),
+                  const Icon(
+                    Icons.favorite_border,
+                    size: 14,
+                    color: AppTheme.texteDiscret,
+                  ),
                   const SizedBox(width: 4),
-                  Text('${c.likes}', style: const TextStyle(fontSize: 12, color: AppTheme.texteDiscret)),
+                  Text(
+                    '${c.likes}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                   const SizedBox(width: 14),
-                  const Text('Répondre',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.texteDiscret)),
+                  const Text(
+                    'Répondre',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                 ],
               ),
             ],

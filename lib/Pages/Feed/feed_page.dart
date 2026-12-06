@@ -50,7 +50,8 @@ class _FeedPageState extends State<FeedPage> {
     final nouvelleLangue = _etat.langue.id;
     final nouvelleLangueAudio = _etat.langueAudio.id;
     final premierAppel = _langueCourante == null;
-    final langueAChange = _langueCourante != nouvelleLangue ||
+    final langueAChange =
+        _langueCourante != nouvelleLangue ||
         _langueAudioCourante != nouvelleLangueAudio;
 
     if (langueAChange && !premierAppel) {
@@ -60,8 +61,13 @@ class _FeedPageState extends State<FeedPage> {
     _langueAudioCourante = nouvelleLangueAudio;
 
     // Amorçage initial (ou après invalidation) pour l'onglet actif.
-    if (_repo.etat(_tabCourant).items.isEmpty) {
-      _repo.amorcer(_tabCourant, lang: _langueCourante, langAudio: _langueAudioCourante);
+    if (_tabCourant != TabFeed.mesCours &&
+        _repo.etat(_tabCourant).items.isEmpty) {
+      _repo.amorcer(
+        _tabCourant,
+        lang: _langueCourante,
+        langAudio: _langueAudioCourante,
+      );
     }
   }
 
@@ -78,15 +84,20 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   TabFeed get _tabCourant => switch (_onglet) {
-        0 => TabFeed.pourToi,
-        1 => TabFeed.mesCours,
-        _ => TabFeed.abonnements,
-      };
+    0 => TabFeed.pourToi,
+    1 => TabFeed.mesCours,
+    _ => TabFeed.abonnements,
+  };
 
   void _changerOnglet(int index) {
     setState(() => _onglet = index);
-    // Amorçage lazy du nouvel onglet.
-    _repo.amorcer(_tabCourant, lang: _langueCourante, langAudio: _langueAudioCourante);
+    if (_tabCourant != TabFeed.mesCours) {
+      _repo.amorcer(
+        _tabCourant,
+        lang: _langueCourante,
+        langAudio: _langueAudioCourante,
+      );
+    }
   }
 
   void _surDemandeOuverture() {
@@ -94,15 +105,37 @@ class _FeedPageState extends State<FeedPage> {
     if (c != null) ouvrir(c);
   }
 
-  /// Ouvre un contenu dans « Pour toi » (recherche par titre dans les items
-  /// chargés ; une amélioration Phase 2+ serait `GET /feed/:id` deep-link).
-  void ouvrir(ContenuResume contenu) {
+  /// Résout puis ouvre un contenu dans « Pour toi » à partir de son ID.
+  Future<void> ouvrir(ContenuResume contenu) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final item = await _repo.assurerContenu(contenu.id);
+    if (!mounted) return;
+    if (item == null) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Ce contenu n’est pas disponible. Réessaie plus tard.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     setState(() => _onglet = 0);
     final items = _repo.etat(TabFeed.pourToi).items;
-    final index = items.indexWhere((i) => i.titre == contenu.titre);
+    final index = items.indexWhere((i) => i.id == contenu.id);
+    if (index < 0) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Ce contenu n’a pas pu être ouvert. Réessaie plus tard.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_controleur.hasClients) return;
-      _controleur.jumpToPage(index < 0 ? 0 : index);
+      if (!mounted || !_controleur.hasClients) return;
+      _controleur.jumpToPage(index);
     });
   }
 
@@ -182,7 +215,9 @@ class _FeedPageState extends State<FeedPage> {
     final etat = _repo.etat(TabFeed.pourToi);
 
     if (etat.enChargement && etat.items.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.bleu));
+      return const Center(
+        child: CircularProgressIndicator(color: AppTheme.bleu),
+      );
     }
     if (etat.erreur != null && etat.items.isEmpty) {
       return _vueErreur(etat.erreur!.message);
@@ -235,7 +270,11 @@ class _FeedPageState extends State<FeedPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.auto_stories_outlined, size: 56, color: AppTheme.texteDiscret),
+            const Icon(
+              Icons.auto_stories_outlined,
+              size: 56,
+              color: AppTheme.texteDiscret,
+            ),
             const SizedBox(height: 14),
             Text(
               'Pas encore de contenu en ${_etat.langue.nom}.',
@@ -270,13 +309,20 @@ class _FeedPageState extends State<FeedPage> {
             const SizedBox(height: 12),
             const Text(
               'Impossible de charger le feed',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.navy),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navy,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppTheme.texteSecondaire,
+              ),
             ),
             const SizedBox(height: 14),
             TextButton(
@@ -297,7 +343,10 @@ class _FeedPageState extends State<FeedPage> {
         padding: const EdgeInsets.only(bottom: 4),
         decoration: BoxDecoration(
           border: Border(
-            bottom: BorderSide(width: 3, color: actif ? AppTheme.orange : Colors.transparent),
+            bottom: BorderSide(
+              width: 3,
+              color: actif ? AppTheme.orange : Colors.transparent,
+            ),
           ),
         ),
         child: Text(

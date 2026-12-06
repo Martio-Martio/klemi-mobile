@@ -18,6 +18,10 @@ class ProfileRepository extends ChangeNotifier {
 
   bool _enChargement = false;
   ApiException? _derniereErreur;
+  bool chargementCertificats = false;
+  ApiException? erreurCertificats;
+  List<Certificat> certificats = const [];
+  int totalCertificats = 0;
 
   ProfileRepository({ProfileApi? api}) : _api = api ?? ProfileApi();
 
@@ -28,10 +32,8 @@ class ProfileRepository extends ChangeNotifier {
   bool get enChargement => _enChargement;
   ApiException? get derniereErreur => _derniereErreur;
 
-  /// Charge `/mobile/me` et pousse le résultat dans [etat]. Silencieux en cas
-  /// d'erreur réseau : les valeurs locales de l'AppState restent valides, la
-  /// prochaine tentative sera déclenchée par un autre appel (pull-to-refresh
-  /// futur, bascule d'onglet…).
+  /// Charge `/mobile/me` et pousse le résultat dans [etat]. Une erreur reste
+  /// exposée à l'UI, qui propose explicitement une nouvelle tentative.
   Future<void> charger(AppState etat) async {
     if (_enChargement) return;
     _enChargement = true;
@@ -46,6 +48,31 @@ class ProfileRepository extends ChangeNotifier {
       _enChargement = false;
       notifyListeners();
     }
+  }
+
+  Future<void> chargerCertificats() async {
+    if (chargementCertificats) return;
+    chargementCertificats = true;
+    erreurCertificats = null;
+    notifyListeners();
+    try {
+      final resultat = await _api.chargerCertificats();
+      certificats = resultat.items;
+      totalCertificats = resultat.total;
+    } on ApiException catch (e) {
+      erreurCertificats = e;
+    } finally {
+      chargementCertificats = false;
+      notifyListeners();
+    }
+  }
+
+  void viderDonnees() {
+    certificats = const [];
+    totalCertificats = 0;
+    erreurCertificats = null;
+    _derniereErreur = null;
+    notifyListeners();
   }
 
   /// Récupère uniquement le quota IA — appelé par `CreerPage` après chaque

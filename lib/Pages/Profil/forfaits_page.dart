@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../Configuration/app_theme.dart';
+import '../../Providers/app_state.dart';
+import '../../Services/api_exception.dart';
 import '../../Services/billing_api.dart';
 import '../../Widgets/klemi_widgets.dart';
 import 'paiement_page.dart';
@@ -27,41 +30,6 @@ class Forfait {
   });
 }
 
-const forfaits = [
-  Forfait(
-    id: 'FREE',
-    nom: 'Gratuit',
-    prixMensuel: 0,
-    prixAnnuel: 0,
-    accroche: 'Pour découvrir : tout le feed, et quelques créations.',
-    avantages: ['3 quiz', '3 fiches', '1 podcast', '1 appareil'],
-  ),
-  Forfait(
-    id: 'STUDENT',
-    nom: 'Student',
-    prixMensuel: 2000,
-    prixAnnuel: 20000,
-    accroche: "Pour réviser toute l'année avec tes propres cours.",
-    avantages: ['40 quiz / mois', '40 fiches / mois', '5 podcasts / mois', '20 imports YouTube', 'Fichiers 10 Mo'],
-    recommande: true,
-  ),
-  Forfait(
-    id: 'PREMIUM',
-    nom: 'Premium',
-    prixMensuel: 5000,
-    prixAnnuel: 50000,
-    accroche: 'Pour les enseignants et les gros réviseurs.',
-    avantages: [
-      '100 quiz / mois',
-      '100 fiches / mois',
-      '15 podcasts / mois',
-      '60 questions / quiz',
-      'Analyses complètes',
-      'Support prioritaire',
-    ],
-  ),
-];
-
 String formatFcfa(int n) {
   final s = n.toString();
   final b = StringBuffer();
@@ -83,8 +51,10 @@ class ForfaitsPage extends StatefulWidget {
 
 class _ForfaitsPageState extends State<ForfaitsPage> {
   bool _annuel = false;
-  String _choix = 'STUDENT';
-  List<Forfait> _forfaits = forfaits; // défaut = mock, remplacé par l'API si dispo
+  String? _choix;
+  List<Forfait> _forfaits = [];
+  bool _enChargement = false;
+  String? _erreur;
 
   late final BillingApi _api = widget.api ?? BillingApi();
 
@@ -95,31 +65,48 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
   }
 
   Future<void> _charger() async {
+    if (_enChargement) return;
+    setState(() {
+      _enChargement = true;
+      _erreur = null;
+    });
     try {
       final dispo = await _api.fetchPlans();
-      if (!mounted || dispo.isEmpty) return;
+      if (!mounted) return;
       setState(() {
         _forfaits = dispo
-            .map((d) => Forfait(
-                  id: d.id,
-                  nom: d.nom,
-                  prixMensuel: d.prixMensuel,
-                  prixAnnuel: d.prixAnnuel,
-                  accroche: d.accroche,
-                  avantages: d.avantages,
-                  recommande: d.recommande,
-                ))
+            .map(
+              (d) => Forfait(
+                id: d.id,
+                nom: d.nom,
+                prixMensuel: d.prixMensuel,
+                prixAnnuel: d.prixAnnuel,
+                accroche: d.accroche,
+                avantages: d.avantages,
+                recommande: d.recommande,
+              ),
+            )
             .toList();
-        // Garder _choix si toujours présent, sinon fallback au plus abordable payant.
+        _choix ??= context.read<AppState>().forfait;
         if (!_forfaits.any((f) => f.id == _choix)) {
-          _choix = _forfaits.firstWhere(
-            (f) => f.prixMensuel > 0,
-            orElse: () => _forfaits.first,
-          ).id;
+          _choix = _forfaits.isEmpty
+              ? null
+              : _forfaits
+                    .firstWhere(
+                      (f) => f.prixMensuel > 0,
+                      orElse: () => _forfaits.first,
+                    )
+                    .id;
         }
       });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _erreur = e.message);
     } catch (_) {
-      // Mode offline : on garde la liste codée en dur.
+      if (mounted) {
+        setState(() => _erreur = 'Impossible de charger les forfaits.');
+      }
+    } finally {
+      if (mounted) setState(() => _enChargement = false);
     }
   }
 
@@ -133,14 +120,65 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
     final ouvert = await launchUrl(uri);
     if (!ouvert && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Contactez le service client : support@klemi.ci')),
+        const SnackBar(
+          content: Text('Contactez le service client : support@klemi.ci'),
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final choisi = _forfaits.firstWhere((f) => f.id == _choix, orElse: () => _forfaits.first);
+    final forfaitActuel = context.watch<AppState>().forfait;
+    if (_forfaits.isEmpty) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const BoutonRetour(),
+                    Text(
+                      'Forfaits',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(width: 44),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: _enChargement
+                      ? const CircularProgressIndicator()
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _erreur ?? 'Aucun forfait disponible.',
+                              style: const TextStyle(
+                                color: AppTheme.texteSecondaire,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _charger,
+                              child: const Text('Réessayer'),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final choisi = _forfaits.firstWhere(
+      (f) => f.id == _choix,
+      orElse: () => _forfaits.first,
+    );
     final montant = _annuel ? choisi.prixAnnuel : choisi.prixMensuel;
 
     return Scaffold(
@@ -153,7 +191,10 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const BoutonRetour(),
-                  Text('Forfaits', style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    'Forfaits',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const SizedBox(width: 44),
                 ],
               ),
@@ -164,12 +205,23 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
                 children: [
                   const Text.rich(
                     TextSpan(
-                      style: TextStyle(fontSize: 14, height: 1.45, color: AppTheme.texteSecondaire),
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.45,
+                        color: AppTheme.texteSecondaire,
+                      ),
                       children: [
-                        TextSpan(text: 'Lire le feed reste gratuit. Les forfaits augmentent ce que tu peux '),
                         TextSpan(
-                            text: 'créer',
-                            style: TextStyle(fontWeight: FontWeight.w800, color: AppTheme.navy)),
+                          text:
+                              'Lire le feed reste gratuit. Les forfaits augmentent ce que tu peux ',
+                        ),
+                        TextSpan(
+                          text: 'créer',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.navy,
+                          ),
+                        ),
                         TextSpan(text: " avec l'IA."),
                       ],
                     ),
@@ -192,7 +244,7 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
                       forfait: f,
                       annuel: _annuel,
                       selectionne: f.id == _choix,
-                      actuel: f.id == 'FREE',
+                      actuel: f.id == forfaitActuel,
                       onTap: () => setState(() => _choix = f.id),
                     ),
                     const SizedBox(height: 12),
@@ -212,26 +264,42 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Pro · établissements',
-                                    style: TextStyle(
-                                        fontSize: 14, fontWeight: FontWeight.w800, color: AppTheme.blanc)),
+                                Text(
+                                  'Pro · établissements',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.blanc,
+                                  ),
+                                ),
                                 Text(
                                   "Multi‑utilisateurs, sessions d'examen, anti‑triche, certificats",
-                                  style: TextStyle(fontSize: 12, color: Color(0xFFBAE0FD)),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFFBAE0FD),
+                                  ),
                                 ),
                                 SizedBox(height: 4),
                                 Text(
                                   'Contactez le service client',
                                   style: TextStyle(
-                                      fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.blanc),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.blanc,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                           SizedBox(width: 10),
-                          Text('Sur mesure',
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.blanc)),
+                          Text(
+                            'Sur mesure',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.blanc,
+                            ),
+                          ),
                           SizedBox(width: 8),
                           Icon(Icons.support_agent, color: AppTheme.blanc),
                         ],
@@ -253,12 +321,19 @@ class _ForfaitsPageState extends State<ForfaitsPage> {
                     onPressed: montant == 0
                         ? () => Navigator.of(context).maybePop()
                         : () => Navigator.of(context).push(
-                              routeGlissante(PaiementPage(forfait: choisi, annuel: _annuel)),
+                            routeGlissante(
+                              PaiementPage(forfait: choisi, annuel: _annuel),
                             ),
+                          ),
                   ),
                   const SizedBox(height: 8),
-                  const Text('Paiement Orange Money, MTN, Moov, Wave · annulable à tout moment',
-                      style: TextStyle(fontSize: 11, color: AppTheme.texteDiscret)),
+                  const Text(
+                    'Paiement Orange Money, MTN, Moov, Wave · annulable à tout moment',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.texteDiscret,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -291,6 +366,7 @@ class _CarteForfait extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         InkWell(
+          key: Key('forfait-${forfait.id}'),
           onTap: onTap,
           borderRadius: BorderRadius.circular(18),
           child: AnimatedContainer(
@@ -299,7 +375,10 @@ class _CarteForfait extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.blanc,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: selectionne ? AppTheme.bleu : AppTheme.bordure, width: 2),
+              border: Border.all(
+                color: selectionne ? AppTheme.bleu : AppTheme.bordure,
+                width: 2,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -312,7 +391,9 @@ class _CarteForfait extends StatelessWidget {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                            color: selectionne ? AppTheme.bleu : AppTheme.bordure, width: 2),
+                          color: selectionne ? AppTheme.bleu : AppTheme.bordure,
+                          width: 2,
+                        ),
                       ),
                       child: selectionne
                           ? const Center(
@@ -320,46 +401,77 @@ class _CarteForfait extends StatelessWidget {
                                 width: 10,
                                 height: 10,
                                 child: DecoratedBox(
-                                  decoration:
-                                      BoxDecoration(color: AppTheme.navy, shape: BoxShape.circle),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.navy,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
                               ),
                             )
                           : null,
                     ),
                     const SizedBox(width: 8),
-                    Text(forfait.nom,
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                    Text(
+                      forfait.nom,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                     if (actuel) ...[
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.sable,
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: const Text('Actuel',
-                            style: TextStyle(
-                                fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.texteDiscret)),
+                        child: const Text(
+                          'Actuel',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.texteDiscret,
+                          ),
+                        ),
                       ),
                     ],
                     const Spacer(),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(montant == 0 ? '0 F' : formatFcfa(montant),
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                         Text(
-                          montant == 0 ? 'pour toujours' : (annuel ? 'par an' : 'par mois'),
-                          style: const TextStyle(fontSize: 11, color: AppTheme.texteDiscret),
+                          montant == 0 ? '0 F' : formatFcfa(montant),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          montant == 0
+                              ? 'pour toujours'
+                              : (annuel ? 'par an' : 'par mois'),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.texteDiscret,
+                          ),
                         ),
                       ],
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text(forfait.accroche,
-                    style: const TextStyle(fontSize: 13, height: 1.45, color: AppTheme.texteCorps)),
+                Text(
+                  forfait.accroche,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: AppTheme.texteCorps,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
@@ -367,18 +479,32 @@ class _CarteForfait extends StatelessWidget {
                   children: [
                     for (final a in forfait.avantages)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: selectionne ? AppTheme.bleuClair : AppTheme.beige,
+                          color: selectionne
+                              ? AppTheme.bleuClair
+                              : AppTheme.beige,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.check, size: 12, color: AppTheme.navy),
+                            const Icon(
+                              Icons.check,
+                              size: 12,
+                              color: AppTheme.navy,
+                            ),
                             const SizedBox(width: 4),
-                            Text(a,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            Text(
+                              a,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -398,8 +524,10 @@ class _CarteForfait extends StatelessWidget {
                 color: AppTheme.orange,
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: const Text('Le plus choisi',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+              child: const Text(
+                'Le plus choisi',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+              ),
             ),
           ),
       ],

@@ -17,7 +17,8 @@ class ProfilUtilisateur {
     required this.preferences,
   });
 
-  factory ProfilUtilisateur.depuisJson(Map<String, dynamic> json) => ProfilUtilisateur(
+  factory ProfilUtilisateur.depuisJson(Map<String, dynamic> json) =>
+      ProfilUtilisateur(
         profil: _carteOrVide(json['profil']),
         progression: _carteOrVide(json['progression']),
         forfait: _carteOrVide(json['forfait']),
@@ -46,14 +47,78 @@ class PageBiblio {
   const PageBiblio({required this.entrees, required this.curseurSuivant});
 }
 
-/// Quota de génération IA restant (plan Phase 3 — endpoint implémenté en
-/// Phase 4 pour centraliser les appels profil).
-class QuotaGeneration {
+class Certificat {
+  final String id;
+  final String reference;
+  final String titre;
+  final String organisation;
+  final DateTime? delivreLe;
+  final String urlTelechargement;
+  final String urlVerification;
+
+  const Certificat({
+    required this.id,
+    required this.reference,
+    required this.titre,
+    required this.organisation,
+    required this.delivreLe,
+    required this.urlTelechargement,
+    required this.urlVerification,
+  });
+
+  factory Certificat.depuisJson(Map<String, dynamic> json) => Certificat(
+    id: json['id'] as String? ?? '',
+    reference: json['reference'] as String? ?? '',
+    titre: json['titre'] as String? ?? '',
+    organisation: json['organisation'] as String? ?? '',
+    delivreLe: json['delivreLe'] is String
+        ? DateTime.tryParse(json['delivreLe'] as String)
+        : null,
+    urlTelechargement: json['urlTelechargement'] as String? ?? '',
+    urlVerification: json['urlVerification'] as String? ?? '',
+  );
+}
+
+class ListeCertificats {
+  final int total;
+  final List<Certificat> items;
+
+  const ListeCertificats({required this.total, required this.items});
+}
+
+class QuotaRessource {
+  final int utilise;
+  final int limite;
   final int restantes;
+
+  const QuotaRessource({
+    required this.utilise,
+    required this.limite,
+    required this.restantes,
+  });
+
+  factory QuotaRessource.depuisJson(Map<String, dynamic> json) =>
+      QuotaRessource(
+        utilise: (json['utilise'] as num).toInt(),
+        limite: (json['limite'] as num).toInt(),
+        restantes: (json['restantes'] as num).toInt(),
+      );
+}
+
+/// Quotas de génération IA exposés séparément par l'API.
+class QuotaGeneration {
+  final QuotaRessource quiz;
+  final QuotaRessource fiche;
+  final QuotaRessource podcast;
+  final QuotaRessource carteMentale;
   final DateTime? resetAt;
   final String forfait;
+
   const QuotaGeneration({
-    required this.restantes,
+    required this.quiz,
+    required this.fiche,
+    required this.podcast,
+    required this.carteMentale,
     this.resetAt,
     required this.forfait,
   });
@@ -75,7 +140,8 @@ class ProfileApi {
   }
 
   Future<Map<String, dynamic>> chargerPreferences() async {
-    final reponse = await _client.get('/mobile/me/preferences') as Map<String, dynamic>;
+    final reponse =
+        await _client.get('/mobile/me/preferences') as Map<String, dynamic>;
     final data = reponse['data'];
     return data is Map<String, dynamic> ? data : reponse;
   }
@@ -83,14 +149,16 @@ class ProfileApi {
   /// PATCH partiel : accepte une map contenant uniquement les clés modifiées
   /// (deep-merge côté serveur).
   Future<void> mettreAJourPreferences(Map<String, dynamic> patch) async {
-    await _client.patch('/mobile/me/preferences', body: patch);
+    await _client.patch('/mobile/me/preferences', body: {'data': patch});
   }
 
   Future<PageBiblio> chargerBiblio({String? cursor, int limit = 20}) async {
-    final reponse = await _client.get('/mobile/me/library', query: {
-      'limit': limit,
-      'cursor': ?cursor,
-    }) as Map<String, dynamic>;
+    final reponse =
+        await _client.get(
+              '/mobile/me/library',
+              query: {'limit': limit, 'cursor': ?cursor},
+            )
+            as Map<String, dynamic>;
     final entrees = ((reponse['items'] as List?) ?? const [])
         .cast<Map<String, dynamic>>()
         .map(_entreeDepuisJson)
@@ -101,12 +169,38 @@ class ProfileApi {
     );
   }
 
+  Future<ListeCertificats> chargerCertificats() async {
+    final reponse =
+        await _client.get('/mobile/me/certificates') as Map<String, dynamic>;
+    final items = ((reponse['items'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map(Certificat.depuisJson)
+        .toList();
+    return ListeCertificats(
+      total: (reponse['total'] as num?)?.toInt() ?? items.length,
+      items: items,
+    );
+  }
+
   Future<QuotaGeneration> chargerQuota() async {
-    final reponse = await _client.get('/mobile/me/generation-quota') as Map<String, dynamic>;
+    final reponse =
+        await _client.get('/mobile/me/generation-quota')
+            as Map<String, dynamic>;
     return QuotaGeneration(
-      restantes: (reponse['restantes'] as num?)?.toInt() ?? 0,
-      resetAt: reponse['resetAt'] is String ? DateTime.tryParse(reponse['resetAt'] as String) : null,
-      forfait: reponse['forfait'] as String? ?? 'Gratuit',
+      quiz: QuotaRessource.depuisJson(reponse['quiz'] as Map<String, dynamic>),
+      fiche: QuotaRessource.depuisJson(
+        reponse['fiche'] as Map<String, dynamic>,
+      ),
+      podcast: QuotaRessource.depuisJson(
+        reponse['podcast'] as Map<String, dynamic>,
+      ),
+      carteMentale: QuotaRessource.depuisJson(
+        reponse['carteMentale'] as Map<String, dynamic>,
+      ),
+      resetAt: reponse['resetAt'] is String
+          ? DateTime.tryParse(reponse['resetAt'] as String)
+          : null,
+      forfait: reponse['forfait'] as String? ?? '',
     );
   }
 

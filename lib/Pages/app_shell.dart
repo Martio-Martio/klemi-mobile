@@ -50,6 +50,7 @@ class _AppShellState extends State<AppShell> {
     if (_etatEcoute != etat) {
       _etatEcoute?.intentPush.removeListener(_consommerIntent);
       _etatEcoute = etat;
+      unawaited(etat.synchroniserSuivis().catchError((_) {}));
       etat.intentPush.addListener(_consommerIntent);
       // Si un intent a été posé avant notre abonnement (cold start), on le
       // traite maintenant.
@@ -94,12 +95,11 @@ class _AppShellState extends State<AppShell> {
     var item = job.item;
     if (item != null) {
       repo.insererContenu(item);
-    } else {
-      final id = job.contenuId;
-      if (id != null) item = await repo.assurerContenu(id);
+      _ouvrirItem(item);
+      return;
     }
-    if (!mounted) return;
-    if (item == null) {
+    final id = job.contenuId;
+    if (id == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -109,7 +109,14 @@ class _AppShellState extends State<AppShell> {
       );
       return;
     }
-    _ouvrirItem(item);
+    _ouverture.value = ContenuResume(
+      id: id,
+      type: TypeContenu.values.byName(job.reference.type.name),
+      titre: job.reference.titre,
+      meta: '',
+      createurId: '',
+      publieLe: DateTime.now(),
+    );
   }
 
   void _ouvrirItem(FeedItem item, {String createurId = ''}) {
@@ -153,7 +160,12 @@ class _AppShellState extends State<AppShell> {
     if (decision.destination == DestinationPush.commentaires) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ouvrirCommentaires(context, titre: item.titre, contentId: id, type: item.type);
+        ouvrirCommentaires(
+          context,
+          titre: item.titre,
+          contentId: id,
+          type: item.type,
+        );
       });
     }
   }
@@ -178,8 +190,8 @@ class _AppShellState extends State<AppShell> {
                 onJobCree: (job) => unawaited(_suivi.ajouter(job)),
                 onGenere: () => setState(() => _onglet = OngletApp.feed),
               ),
-              const ProfilPage(ouvrirBiblio: true),
-              const ProfilPage(),
+              ProfilPage(ouvrirBiblio: true, onOuvrir: _ouvrirDansFeed),
+              ProfilPage(onOuvrir: _ouvrirDansFeed),
             ],
           ),
           Positioned(

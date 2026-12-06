@@ -31,9 +31,12 @@ class ContenuResume {
   final String titre;
   final String meta; // « Quiz · 10 questions · FR »
   final String createurId;
+  final String createurPseudo;
+  final String matiere;
   final DateTime publieLe;
   final bool fait;
   final bool horsLigne;
+  final int position;
 
   const ContenuResume({
     required this.id,
@@ -41,9 +44,12 @@ class ContenuResume {
     required this.titre,
     required this.meta,
     required this.createurId,
+    this.createurPseudo = '',
+    this.matiere = '',
     required this.publieLe,
     this.fait = false,
     this.horsLigne = false,
+    this.position = 0,
   });
 }
 
@@ -60,6 +66,7 @@ class Cours {
   final String matiere;
   final String classe;
   final String enseignantId;
+  final Createur enseignant;
   final List<Chapitre> chapitres;
 
   const Cours({
@@ -67,40 +74,90 @@ class Cours {
     required this.matiere,
     required this.classe,
     required this.enseignantId,
+    required this.enseignant,
     required this.chapitres,
   });
 
+  factory Cours.depuisJson(Map<String, dynamic> json) {
+    final enseignant = CreateurJson.depuisJson(
+      (json['enseignant'] as Map).cast<String, dynamic>(),
+    );
+    return Cours(
+      id: json['id'] as String? ?? '',
+      matiere: json['matiere'] as String? ?? '',
+      classe: json['classe'] as String? ?? '',
+      enseignantId: enseignant.id,
+      enseignant: enseignant,
+      chapitres: ((json['chapitres'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()
+          .map(
+            (chapitre) => Chapitre(
+              chapitre['titre'] as String? ?? '',
+              ((chapitre['contenus'] as List?) ?? const [])
+                  .cast<Map<String, dynamic>>()
+                  .map(
+                    (contenu) => ContenuResumeJson.depuisJson(
+                      contenu,
+                      createurId: enseignant.id,
+                    ),
+                  )
+                  .toList(),
+            ),
+          )
+          .toList(),
+    );
+  }
+
   int get total => chapitres.fold(0, (n, c) => n + c.contenus.length);
-  int get faits => chapitres.fold(0, (n, c) => n + c.contenus.where((x) => x.fait).length);
+  int get faits =>
+      chapitres.fold(0, (n, c) => n + c.contenus.where((x) => x.fait).length);
 }
 
 class Commentaire {
   final String id;
+  final String contentId;
+  final TypeContenu contentType;
+  final String userId;
+  final String? parentId;
   final String auteur;
   final String initiales;
   final String texte;
-  final String ilYA;
+  final DateTime createdAt;
   final int likes;
   final bool enseignant;
   const Commentaire({
     this.id = '',
+    required this.contentId,
+    required this.contentType,
+    this.userId = '',
+    this.parentId,
     required this.auteur,
     required this.initiales,
     required this.texte,
-    required this.ilYA,
+    required this.createdAt,
     this.likes = 0,
     this.enseignant = false,
   });
 
+  String get ilYA {
+    final duree = DateTime.now().difference(createdAt);
+    if (duree.inMinutes < 1) return 'à l’instant';
+    if (duree.inHours < 1) return '${duree.inMinutes} min';
+    if (duree.inDays < 1) return '${duree.inHours} h';
+    return '${duree.inDays} j';
+  }
+
   factory Commentaire.depuisJson(Map<String, dynamic> json) => Commentaire(
-        id: json['id'] as String? ?? '',
-        auteur: json['auteur'] as String? ?? '',
-        initiales: json['initiales'] as String? ?? '',
-        texte: json['texte'] as String? ?? '',
-        ilYA: json['ilYA'] as String? ?? '',
-        likes: (json['likes'] as num?)?.toInt() ?? 0,
-        enseignant: json['enseignant'] as bool? ?? false,
-      );
+    id: json['id'] as String? ?? '',
+    contentId: json['contentId'] as String,
+    contentType: TypeContenu.values.byName(json['contentType'] as String),
+    userId: json['userId'] as String? ?? '',
+    parentId: json['parentId'] as String?,
+    auteur: json['pseudo'] as String? ?? '',
+    initiales: json['initiales'] as String? ?? '',
+    texte: json['texte'] as String? ?? '',
+    createdAt: DateTime.parse(json['createdAt'] as String),
+  );
 }
 
 enum TypeNotification { streak, nouveauContenu, resultat, commentaire, forfait }
@@ -133,75 +190,97 @@ class NotificationApp {
   final TypeNotification type;
   final String titre;
   final String detail;
-  final String ilYA;
+  final DateTime createdAt;
   final bool lue;
   const NotificationApp({
     this.id = '',
     required this.type,
     required this.titre,
     required this.detail,
-    required this.ilYA,
+    required this.createdAt,
     this.lue = false,
   });
 
-  factory NotificationApp.depuisJson(Map<String, dynamic> json) => NotificationApp(
+  String get ilYA {
+    final duree = DateTime.now().difference(createdAt);
+    if (duree.inMinutes < 1) return 'à l’instant';
+    if (duree.inHours < 1) return '${duree.inMinutes} min';
+    if (duree.inDays < 1) return '${duree.inHours} h';
+    return '${duree.inDays} j';
+  }
+
+  factory NotificationApp.depuisJson(Map<String, dynamic> json) =>
+      NotificationApp(
         id: json['id'] as String? ?? '',
-        type: _typeNotifDepuisString(json['type'] as String? ?? 'nouveauContenu'),
+        type: _typeNotifDepuisString(
+          json['type'] as String? ?? 'nouveauContenu',
+        ),
         titre: json['titre'] as String? ?? '',
         detail: json['detail'] as String? ?? '',
-        ilYA: json['ilYA'] as String? ?? '',
+        createdAt: DateTime.parse(json['createdAt'] as String),
         lue: json['lue'] as bool? ?? json['isRead'] as bool? ?? false,
       );
 
   NotificationApp copier({bool? lue}) => NotificationApp(
-        id: id,
-        type: type,
-        titre: titre,
-        detail: detail,
-        ilYA: ilYA,
-        lue: lue ?? this.lue,
-      );
+    id: id,
+    type: type,
+    titre: titre,
+    detail: detail,
+    createdAt: createdAt,
+    lue: lue ?? this.lue,
+  );
 }
 
 // ─── Parsing factories (Phase 5) ────────────────────────────────────────
 
 extension CreateurJson on Createur {
   static Createur depuisJson(Map<String, dynamic> json) => Createur(
-        id: json['id'] as String? ?? '',
-        pseudo: json['pseudo'] as String? ?? '',
-        nom: json['nom'] as String? ?? '',
-        etablissement: json['etablissement'] as String? ?? '',
-        initiales: json['initiales'] as String? ?? '',
-        abonnes: (json['abonnes'] as num?)?.toInt() ?? 0,
-        contenus: (json['contenus'] as num?)?.toInt() ?? 0,
-        bio: json['bio'] as String? ?? '',
-      );
+    id: json['id'] as String? ?? '',
+    pseudo: json['pseudo'] as String? ?? '',
+    nom: json['nom'] as String? ?? '',
+    etablissement: json['etablissement'] as String? ?? '',
+    initiales: json['initiales'] as String? ?? '',
+    abonnes: (json['abonnes'] as num?)?.toInt() ?? 0,
+    contenus: (json['contenus'] as num?)?.toInt() ?? 0,
+    bio: json['bio'] as String? ?? '',
+  );
 }
 
 extension ContenuResumeJson on ContenuResume {
-  static ContenuResume depuisJson(Map<String, dynamic> json) {
-    final typeRaw = json['type'] as String? ?? 'quiz';
-    final type = switch (typeRaw) {
-      'fiche' => TypeContenu.fiche,
-      'podcast' => TypeContenu.podcast,
-      _ => TypeContenu.quiz,
+  static ContenuResume depuisJson(
+    Map<String, dynamic> json, {
+    String? createurId,
+  }) {
+    final type = TypeContenu.values.byName(json['type'] as String);
+    final langue = json['langue'] as String?;
+    final typeLabel = switch (type) {
+      TypeContenu.quiz => 'Quiz',
+      TypeContenu.fiche => 'Fiche',
+      TypeContenu.podcast => 'Podcast',
     };
-    DateTime parseDate(Object? raw) {
-      if (raw is String) {
-        return DateTime.tryParse(raw) ?? DateTime.now();
-      }
-      return DateTime.now();
-    }
+    final dateBrute = json['createdAt'] ?? json['publieLe'];
 
     return ContenuResume(
       id: json['id'] as String? ?? '',
       type: type,
       titre: json['titre'] as String? ?? '',
-      meta: json['meta'] as String? ?? '',
-      createurId: json['createurId'] as String? ?? '',
-      publieLe: parseDate(json['publieLe']),
+      meta:
+          json['meta'] as String? ??
+          (langue == null ? typeLabel : '$typeLabel · ${langue.toUpperCase()}'),
+      createurId:
+          createurId ??
+          json['createurId'] as String? ??
+          (json['createur'] as Map?)?['id'] as String? ??
+          '',
+      createurPseudo:
+          json['createurPseudo'] as String? ??
+          (json['createur'] as Map?)?['pseudo'] as String? ??
+          '',
+      matiere: json['matiere'] as String? ?? '',
+      publieLe: DateTime.parse(dateBrute as String),
       fait: json['fait'] as bool? ?? false,
       horsLigne: json['horsLigne'] as bool? ?? false,
+      position: (json['position'] as num?)?.toInt() ?? 0,
     );
   }
 }

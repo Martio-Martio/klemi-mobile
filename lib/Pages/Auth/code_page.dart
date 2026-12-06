@@ -70,17 +70,18 @@ class _CodePageState extends State<CodePage> {
 
   void _effacer() {
     if (_enCours) return;
-    if (_code.isNotEmpty) setState(() => _code = _code.substring(0, _code.length - 1));
+    if (_code.isNotEmpty) {
+      setState(() => _code = _code.substring(0, _code.length - 1));
+    }
   }
 
   Future<void> _valider() async {
     if (_enCours) return;
     final tempToken = widget.tempToken;
     if (tempToken == null) {
-      // Flow test / démo : pas de tempToken → on garde l'ancien comportement
-      // qui emmenait directement vers AppShell. Utile tant que l'API n'est
-      // pas disponible.
-      _vers(const AppShell());
+      _afficherErreur(
+        'Session de vérification expirée. Recommence la connexion.',
+      );
       return;
     }
     final etat = context.read<AppState>();
@@ -120,7 +121,10 @@ class _CodePageState extends State<CodePage> {
       if (!mounted) return;
       EasyLoading.dismiss();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nouveau code envoyé.'), behavior: SnackBarBehavior.floating),
+        const SnackBar(
+          content: Text('Nouveau code envoyé.'),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
       _demarrerTimer();
     } on ApiException catch (e) {
@@ -142,7 +146,10 @@ class _CodePageState extends State<CodePage> {
       await push.demanderPermission();
       final token = await push.obtenirToken();
       if (token == null || token.isEmpty) return;
-      await SocialApi().registerPushToken(token: token, platform: push.plateforme);
+      await SocialApi().registerPushToken(
+        token: token,
+        platform: push.plateforme,
+      );
     } catch (_) {
       // Pas critique — Firebase pas configuré, pas de permission, ou erreur
       // réseau transitoire. Re-tentera au prochain login.
@@ -150,18 +157,16 @@ class _CodePageState extends State<CodePage> {
   }
 
   void _vers(Widget destination) {
-    Navigator.of(context).pushAndRemoveUntil(
-      routeGlissante(destination),
-      (_) => false,
-    );
+    Navigator.of(
+      context,
+    ).pushAndRemoveUntil(routeGlissante(destination), (_) => false);
   }
 
   String get _numeroMasque {
     final brut = widget.numero.replaceAll(' ', '');
     final indicatif = widget.indicatif;
     // On enlève l'indicatif pour ne masquer que la partie locale ; si le
-    // numéro ne le contient pas (flow démo sans API), on retombe sur la
-    // chaîne brute.
+    // numéro ne le contient pas, on retombe sur la chaîne brute.
     final local = brut.startsWith(indicatif)
         ? brut.substring(indicatif.length)
         : brut;
@@ -182,7 +187,11 @@ class _CodePageState extends State<CodePage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const BoutonRetour(),
-                  Image.asset('assets/logos/logo_klemi.png', width: 44, height: 44),
+                  Image.asset(
+                    'assets/logos/logo_klemi.png',
+                    width: 44,
+                    height: 44,
+                  ),
                   const SizedBox(width: 44),
                 ],
               ),
@@ -190,29 +199,53 @@ class _CodePageState extends State<CodePage> {
               Container(
                 width: 64,
                 height: 64,
-                decoration: const BoxDecoration(color: AppTheme.whatsapp, shape: BoxShape.circle),
-                child: const Icon(Icons.chat_bubble_outline, size: 30, color: Color(0xFF06192B)),
+                decoration: const BoxDecoration(
+                  color: AppTheme.whatsapp,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.chat_bubble_outline,
+                  size: 30,
+                  color: Color(0xFF06192B),
+                ),
               ),
               const SizedBox(height: 14),
-              Text('Entre le code reçu', style: Theme.of(context).textTheme.headlineMedium),
+              Text(
+                'Entre le code reçu',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
               const SizedBox(height: 8),
               RichText(
                 textAlign: TextAlign.center,
                 text: TextSpan(
                   style: const TextStyle(
-                    fontSize: 14, height: 1.5, color: AppTheme.texteSecondaire, fontFamily: 'Lato'),
+                    fontSize: 14,
+                    height: 1.5,
+                    color: AppTheme.texteSecondaire,
+                    fontFamily: 'Lato',
+                  ),
                   children: [
-                    const TextSpan(text: "Nous l'avons envoyé sur WhatsApp au "),
+                    const TextSpan(
+                      text: "Nous l'avons envoyé sur WhatsApp au ",
+                    ),
                     TextSpan(
                       text: _numeroMasque,
-                      style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.navy),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.navy,
+                      ),
                     ),
                     const TextSpan(text: '. '),
                     WidgetSpan(
                       child: GestureDetector(
                         onTap: () => Navigator.of(context).maybePop(),
-                        child: const Text('Modifier',
-                            style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.bleuFonce)),
+                        child: const Text(
+                          'Modifier',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.bleuFonce,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -233,13 +266,18 @@ class _CodePageState extends State<CodePage> {
                             width: 2,
                             color: i == _code.length
                                 ? AppTheme.bleu
-                                : (i < _code.length ? AppTheme.navy : AppTheme.bordure),
+                                : (i < _code.length
+                                      ? AppTheme.navy
+                                      : AppTheme.bordure),
                           ),
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           i < _code.length ? _code[i] : '',
-                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ),
@@ -258,7 +296,10 @@ class _CodePageState extends State<CodePage> {
                 onTap: _renvoyer,
                 child: Text.rich(
                   TextSpan(
-                    style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.texteSecondaire,
+                    ),
                     children: [
                       const TextSpan(text: 'Pas reçu ? '),
                       TextSpan(
@@ -267,7 +308,9 @@ class _CodePageState extends State<CodePage> {
                             : 'Renvoyer le code',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: _secondes > 0 ? AppTheme.texteSecondaire : AppTheme.bleuFonce,
+                          color: _secondes > 0
+                              ? AppTheme.texteSecondaire
+                              : AppTheme.bleuFonce,
                         ),
                       ),
                     ],
@@ -313,11 +356,18 @@ class _Clavier extends StatelessWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: t == '⌫' ? Colors.transparent : AppTheme.bordure),
+                    border: Border.all(
+                      color: t == '⌫' ? Colors.transparent : AppTheme.bordure,
+                    ),
                   ),
                   alignment: Alignment.center,
-                  child: Text(t,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                  child: Text(
+                    t,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ),

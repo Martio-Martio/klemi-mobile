@@ -2,20 +2,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../Configuration/app_theme.dart';
-import '../../Data/mock_social.dart';
 import '../../Models/feed_item.dart';
 import '../../Models/social.dart';
 import '../../Providers/app_state.dart';
+import '../../Repositories/feed_repository.dart';
 import '../../Services/api_exception.dart';
 import '../../Services/social_api.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/ligne_contenu.dart';
+import '../Feed/carte_fiche.dart';
+import '../Feed/carte_podcast.dart';
+import '../Feed/carte_quiz.dart';
 
 /// Profil public d'un enseignant / créateur, avec bouton Suivre.
 class ProfilCreateurPage extends StatefulWidget {
   final Createur createur;
   final SocialApi? api; // injectable pour les tests
-  const ProfilCreateurPage({super.key, required this.createur, this.api});
+  final void Function(ContenuResume)? onOuvrir;
+  const ProfilCreateurPage({
+    super.key,
+    required this.createur,
+    this.api,
+    this.onOuvrir,
+  });
 
   @override
   State<ProfilCreateurPage> createState() => _ProfilCreateurPageState();
@@ -24,9 +33,81 @@ class ProfilCreateurPage extends StatefulWidget {
 class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
   TypeContenu? _filtre;
   bool _switchEnCours = false;
+  late Createur _createur = widget.createur;
+  List<ContenuResume> _contenus = const [];
+  String? _curseur;
+  bool _chargement = true;
+  bool _chargementPlus = false;
+  String? _erreur;
   late final SocialApi _api = widget.api ?? SocialApi();
 
-  Future<void> _basculerSuivi(BuildContext context, AppState etat, String id) async {
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
+  Future<void> _charger() async {
+    setState(() {
+      _chargement = true;
+      _erreur = null;
+    });
+    try {
+      final resultats = await Future.wait([
+        _api.getCreator(widget.createur.id),
+        _api.getCreatorContenus(widget.createur.id, type: _filtre?.name),
+      ]);
+      if (!mounted) return;
+      final profil = resultats[0] as CreateurAvecContenus;
+      final page = resultats[1] as PageContenusCreateur;
+      setState(() {
+        _createur = profil.createur;
+        _contenus = page.items;
+        _curseur = page.curseurSuivant;
+        _chargement = false;
+      });
+      if (mounted) {
+        context.read<AppState>().definirSuivi(profil.createur.id, profil.suivi);
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _erreur = e.message;
+        _chargement = false;
+      });
+    }
+  }
+
+  Future<void> _chargerPlus() async {
+    final curseur = _curseur;
+    if (curseur == null || _chargementPlus) return;
+    setState(() => _chargementPlus = true);
+    try {
+      final page = await _api.getCreatorContenus(
+        widget.createur.id,
+        type: _filtre?.name,
+        cursor: curseur,
+      );
+      if (!mounted) return;
+      setState(() {
+        _contenus = [..._contenus, ...page.items];
+        _curseur = page.curseurSuivant;
+        _chargementPlus = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _chargementPlus = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
+
+  Future<void> _basculerSuivi(
+    BuildContext context,
+    AppState etat,
+    String id,
+  ) async {
     if (_switchEnCours) return;
     final etaitSuivi = etat.suit(id);
     // Capture AVANT l'await pour éviter le lint use_build_context_synchronously.
@@ -47,20 +128,47 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
         SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
       );
     } catch (_) {
-      // ApiClient pas branché (tests widget sans setup) : on garde l'état local.
+      etat.basculerSuivi(id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de modifier cet abonnement. Réessaie.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _switchEnCours = false);
     }
   }
 
+  Future<void> _ouvrirContenu(ContenuResume contenu) async {
+    final onOuvrir = widget.onOuvrir;
+    if (onOuvrir != null) {
+      Navigator.of(context).pop();
+      onOuvrir(contenu);
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final item = await FeedRepository.instance.assurerContenu(contenu.id);
+    if (!mounted) return;
+    if (item == null) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Ce contenu n’est pas disponible. Réessaie plus tard.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    await navigator.push(routeGlissante(_ContenuCreateurPage(item: item)));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = widget.createur;
+    final c = _createur;
     final etat = context.watch<AppState>();
     final suivi = etat.suit(c.id);
-    final contenus = tendances
-        .where((t) => t.createurId == c.id && (_filtre == null || t.type == _filtre))
-        .toList();
 
     return Scaffold(
       body: SafeArea(
@@ -91,9 +199,20 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(c.nom, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                      Text('${c.pseudo} · ${c.etablissement}',
-                          style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire)),
+                      Text(
+                        c.nom,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '${c.pseudo} · ${c.etablissement}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.texteSecondaire,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -104,13 +223,18 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
               children: [
                 _Chiffre('${c.contenus}', 'contenus'),
                 const SizedBox(width: 24),
-                _Chiffre(_milliers(c.abonnes + (suivi ? 1 : 0)), 'abonnés'),
-                const SizedBox(width: 24),
-                const _Chiffre('4,8', 'note'),
+                _Chiffre(_milliers(c.abonnes), 'abonnés'),
               ],
             ),
             const SizedBox(height: 12),
-            Text(c.bio, style: const TextStyle(fontSize: 14, height: 1.45, color: AppTheme.texteCorps)),
+            Text(
+              c.bio,
+              style: const TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: AppTheme.texteCorps,
+              ),
+            ),
             const SizedBox(height: 14),
             Row(
               children: [
@@ -135,27 +259,55 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
               ],
             ),
             const SizedBox(height: 20),
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 _filtreChip('Tout', null),
-                const SizedBox(width: 6),
                 _filtreChip('Quiz', TypeContenu.quiz),
-                const SizedBox(width: 6),
                 _filtreChip('Fiches', TypeContenu.fiche),
-                const SizedBox(width: 6),
                 _filtreChip('Podcasts', TypeContenu.podcast),
               ],
             ),
             const SizedBox(height: 10),
-            if (contenus.isEmpty)
+            if (_chargement)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_erreur != null)
+              Column(
+                children: [
+                  Text(_erreur!, textAlign: TextAlign.center),
+                  TextButton(
+                    onPressed: _charger,
+                    child: const Text('Réessayer'),
+                  ),
+                ],
+              )
+            else if (_contenus.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
-                child: Text('Aucun contenu dans cette catégorie pour le moment.',
-                    textAlign: TextAlign.center, style: TextStyle(color: AppTheme.texteDiscret)),
-              ),
-            for (final t in contenus) ...[
-              LigneContenu(contenu: t, sousTitre: ilYA(t.publieLe), onTap: () {}),
-              const SizedBox(height: 8),
+                child: Text(
+                  'Aucun contenu dans cette catégorie pour le moment.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppTheme.texteDiscret),
+                ),
+              )
+            else ...[
+              for (final t in _contenus) ...[
+                LigneContenu(
+                  contenu: t,
+                  sousTitre: ilYA(t.publieLe),
+                  onTap: () => _ouvrirContenu(t),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (_curseur != null)
+                TextButton(
+                  onPressed: _chargementPlus ? null : _chargerPlus,
+                  child: Text(_chargementPlus ? 'Chargement…' : 'Voir plus'),
+                ),
             ],
           ],
         ),
@@ -168,12 +320,18 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
     return ChoiceChip(
       label: Text(libelle),
       selected: actif,
-      onSelected: (_) => setState(() => _filtre = type),
+      onSelected: (_) {
+        setState(() => _filtre = type);
+        _charger();
+      },
       selectedColor: AppTheme.navy,
       backgroundColor: AppTheme.blanc,
       showCheckmark: false,
       labelStyle: TextStyle(
-          fontSize: 13, fontWeight: FontWeight.w700, color: actif ? AppTheme.blanc : AppTheme.navy),
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: actif ? AppTheme.blanc : AppTheme.navy,
+      ),
       side: BorderSide(color: actif ? AppTheme.navy : AppTheme.bordure),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       visualDensity: VisualDensity.compact,
@@ -181,8 +339,33 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
   }
 
   static String _milliers(int n) {
-    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1).replaceAll('.0', '').replaceAll('.', ',')} k';
+    if (n >= 1000) {
+      return '${(n / 1000).toStringAsFixed(1).replaceAll('.0', '').replaceAll('.', ',')} k';
+    }
     return '$n';
+  }
+}
+
+class _ContenuCreateurPage extends StatelessWidget {
+  final FeedItem item;
+  const _ContenuCreateurPage({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final contenu = switch (item) {
+      QuizItem quiz => CarteQuiz(
+        quiz: quiz,
+        prochain: 'Retour au profil',
+        onSuivant: () => Navigator.of(context).pop(),
+      ),
+      FicheItem fiche => CarteFiche(fiche: fiche, prochain: 'Retour au profil'),
+      PodcastItem podcast => CartePodcast(
+        podcast: podcast,
+        prochain: 'Retour au profil',
+      ),
+      _ => throw StateError('Type de contenu inconnu'),
+    };
+    return Scaffold(body: SafeArea(child: contenu));
   }
 }
 
@@ -196,8 +379,14 @@ class _Chiffre extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(valeur, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-        Text(libelle, style: const TextStyle(fontSize: 12, color: AppTheme.texteSecondaire)),
+        Text(
+          valeur,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
+        Text(
+          libelle,
+          style: const TextStyle(fontSize: 12, color: AppTheme.texteSecondaire),
+        ),
       ],
     );
   }

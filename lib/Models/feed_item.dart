@@ -1,13 +1,15 @@
-/// Modèles des contenus du feed. Les données réelles viendront de l'API
-/// (`GET /feed`) ; ici la forme attendue est fixée pour brancher l'UI.
+/// Modèles des contenus exposés par `GET /mobile/feed` et conservés dans le
+/// cache hors ligne.
 enum TypeContenu { quiz, fiche, podcast }
 
 class Auteur {
+  final String id;
   final String pseudo;
   final String etablissement;
   final String initiales;
 
   const Auteur({
+    this.id = '',
     required this.pseudo,
     required this.etablissement,
     required this.initiales,
@@ -23,6 +25,9 @@ abstract class FeedItem {
   final String legende;
   final List<String> hashtags;
   final int likes;
+  final bool likedByMe;
+  final bool savedByMe;
+  final DateTime? createdAt;
 
   const FeedItem({
     required this.id,
@@ -33,6 +38,9 @@ abstract class FeedItem {
     required this.legende,
     this.hashtags = const [],
     this.likes = 0,
+    this.likedByMe = false,
+    this.savedByMe = false,
+    this.createdAt,
   });
 }
 
@@ -52,6 +60,9 @@ class QuizItem extends FeedItem {
     required super.legende,
     super.hashtags,
     super.likes,
+    super.likedByMe,
+    super.savedByMe,
+    super.createdAt,
     required this.matiere,
     required this.numero,
     required this.total,
@@ -90,6 +101,9 @@ class FicheItem extends FeedItem {
     required super.legende,
     super.hashtags,
     super.likes,
+    super.likedByMe,
+    super.savedByMe,
+    super.createdAt,
     required this.sousTitre,
     required this.essentiel,
     required this.leSaviezVous,
@@ -111,6 +125,7 @@ class PodcastItem extends FeedItem {
   final List<String> voix;
   final List<LigneTranscript> transcript;
   final int dureeSec;
+  final String? audioUrl;
 
   const PodcastItem({
     required super.id,
@@ -120,10 +135,14 @@ class PodcastItem extends FeedItem {
     required super.legende,
     super.hashtags,
     super.likes,
+    super.likedByMe,
+    super.savedByMe,
+    super.createdAt,
     required this.nomLangue,
     required this.voix,
     required this.transcript,
     required this.dureeSec,
+    this.audioUrl,
   }) : super(type: TypeContenu.podcast);
 }
 
@@ -138,6 +157,7 @@ Map<String, dynamic> feedItemVersJson(FeedItem item) {
     'titre': item.titre,
     'langue': item.langue,
     'auteur': {
+      'id': item.auteur.id,
       'pseudo': item.auteur.pseudo,
       'etablissement': item.auteur.etablissement,
       'initiales': item.auteur.initiales,
@@ -145,6 +165,9 @@ Map<String, dynamic> feedItemVersJson(FeedItem item) {
     'legende': item.legende,
     'hashtags': item.hashtags,
     'likes': item.likes,
+    'likedByMe': item.likedByMe,
+    'savedByMe': item.savedByMe,
+    'createdAt': item.createdAt?.toIso8601String(),
   };
   switch (item) {
     case QuizItem q:
@@ -166,11 +189,15 @@ Map<String, dynamic> feedItemVersJson(FeedItem item) {
         'essentiel': f.essentiel,
         'leSaviezVous': f.leSaviezVous,
         'dates': [
-          for (final d in f.dates) {'annee': d.annee, 'evenement': d.evenement}
+          for (final d in f.dates) {'annee': d.annee, 'evenement': d.evenement},
         ],
         'lexique': [
           for (final e in f.lexique)
-            {'mot': e.mot, 'definition': e.definition, 'traduction': e.traduction}
+            {
+              'mot': e.mot,
+              'definition': e.definition,
+              'traduction': e.traduction,
+            },
         ],
         'dureeLectureMin': f.dureeLectureMin,
       };
@@ -182,12 +209,15 @@ Map<String, dynamic> feedItemVersJson(FeedItem item) {
         'voix': p.voix,
         'transcript': [
           for (final t in p.transcript)
-            {'voix': t.voix, 'texte': t.texte, 'debutMs': t.debutMs}
+            {'voix': t.voix, 'texte': t.texte, 'debutMs': t.debutMs},
         ],
         'dureeSec': p.dureeSec,
+        'audioUrl': p.audioUrl,
       };
     default:
-      throw ArgumentError('Type FeedItem non sérialisable : ${item.runtimeType}');
+      throw ArgumentError(
+        'Type FeedItem non sérialisable : ${item.runtimeType}',
+      );
   }
 }
 
@@ -210,10 +240,11 @@ FeedItem feedItemDepuisJson(Map<String, dynamic> json) {
 }
 
 Auteur _auteurDepuisJson(Map<String, dynamic> json) => Auteur(
-      pseudo: json['pseudo'] as String? ?? '',
-      etablissement: json['etablissement'] as String? ?? '',
-      initiales: json['initiales'] as String? ?? '',
-    );
+  id: json['id'] as String? ?? '',
+  pseudo: json['pseudo'] as String? ?? '',
+  etablissement: json['etablissement'] as String? ?? '',
+  initiales: json['initiales'] as String? ?? '',
+);
 
 List<String> _listeStrings(Object? raw) {
   if (raw is List) return raw.map((e) => e.toString()).toList();
@@ -221,64 +252,95 @@ List<String> _listeStrings(Object? raw) {
 }
 
 QuizItem _quizDepuisJson(Map<String, dynamic> json) => QuizItem(
-      id: json['id'] as String,
-      titre: json['titre'] as String? ?? '',
-      langue: json['langue'] as String? ?? 'fr',
-      auteur: _auteurDepuisJson(json['auteur'] as Map<String, dynamic>? ?? const {}),
-      legende: json['legende'] as String? ?? '',
-      hashtags: _listeStrings(json['hashtags']),
-      likes: (json['likes'] as num?)?.toInt() ?? 0,
-      matiere: json['matiere'] as String? ?? '',
-      numero: (json['numero'] as num?)?.toInt() ?? 1,
-      total: (json['total'] as num?)?.toInt() ?? 1,
-      reponses: _listeStrings(json['reponses']),
-      bonneReponse: (json['bonneReponse'] as num?)?.toInt() ?? 0,
-      explication: json['explication'] as String? ?? '',
-    );
+  id: json['id'] as String,
+  titre: json['titre'] as String? ?? '',
+  langue: json['langue'] as String? ?? 'fr',
+  auteur: _auteurDepuisJson(
+    json['auteur'] as Map<String, dynamic>? ?? const {},
+  ),
+  legende: json['legende'] as String? ?? '',
+  hashtags: _listeStrings(json['hashtags']),
+  likes: (json['likes'] as num?)?.toInt() ?? 0,
+  likedByMe: json['likedByMe'] as bool? ?? false,
+  savedByMe: json['savedByMe'] as bool? ?? false,
+  createdAt: json['createdAt'] == null
+      ? null
+      : DateTime.parse(json['createdAt'] as String),
+  matiere: json['matiere'] as String? ?? '',
+  numero: (json['numero'] as num?)?.toInt() ?? 1,
+  total: (json['total'] as num?)?.toInt() ?? 1,
+  reponses: _listeStrings(json['reponses']),
+  bonneReponse: (json['bonneReponse'] as num?)?.toInt() ?? 0,
+  explication: json['explication'] as String? ?? '',
+);
 
 FicheItem _ficheDepuisJson(Map<String, dynamic> json) => FicheItem(
-      id: json['id'] as String,
-      titre: json['titre'] as String? ?? '',
-      langue: json['langue'] as String? ?? 'fr',
-      auteur: _auteurDepuisJson(json['auteur'] as Map<String, dynamic>? ?? const {}),
-      legende: json['legende'] as String? ?? '',
-      hashtags: _listeStrings(json['hashtags']),
-      likes: (json['likes'] as num?)?.toInt() ?? 0,
-      sousTitre: json['sousTitre'] as String? ?? '',
-      essentiel: _listeStrings(json['essentiel']),
-      leSaviezVous: json['leSaviezVous'] as String? ?? '',
-      dates: ((json['dates'] as List?) ?? const [])
-          .cast<Map<String, dynamic>>()
-          .map((d) => DateCle(d['annee']?.toString() ?? '', d['evenement']?.toString() ?? ''))
-          .toList(),
-      lexique: ((json['lexique'] as List?) ?? const [])
-          .cast<Map<String, dynamic>>()
-          .map((l) => EntreeLexique(
-                l['mot']?.toString() ?? '',
-                l['definition']?.toString() ?? '',
-                l['traduction']?.toString() ?? '',
-              ))
-          .toList(),
-      dureeLectureMin: (json['dureeLectureMin'] as num?)?.toInt() ?? 3,
-    );
+  id: json['id'] as String,
+  titre: json['titre'] as String? ?? '',
+  langue: json['langue'] as String? ?? 'fr',
+  auteur: _auteurDepuisJson(
+    json['auteur'] as Map<String, dynamic>? ?? const {},
+  ),
+  legende: json['legende'] as String? ?? '',
+  hashtags: _listeStrings(json['hashtags']),
+  likes: (json['likes'] as num?)?.toInt() ?? 0,
+  likedByMe: json['likedByMe'] as bool? ?? false,
+  savedByMe: json['savedByMe'] as bool? ?? false,
+  createdAt: json['createdAt'] == null
+      ? null
+      : DateTime.parse(json['createdAt'] as String),
+  sousTitre: json['sousTitre'] as String? ?? '',
+  essentiel: _listeStrings(json['essentiel']),
+  leSaviezVous: json['leSaviezVous'] as String? ?? '',
+  dates: ((json['dates'] as List?) ?? const [])
+      .cast<Map<String, dynamic>>()
+      .map(
+        (d) => DateCle(
+          d['annee']?.toString() ?? '',
+          d['evenement']?.toString() ?? '',
+        ),
+      )
+      .toList(),
+  lexique: ((json['lexique'] as List?) ?? const [])
+      .cast<Map<String, dynamic>>()
+      .map(
+        (l) => EntreeLexique(
+          l['mot']?.toString() ?? '',
+          l['definition']?.toString() ?? '',
+          l['traduction']?.toString() ?? '',
+        ),
+      )
+      .toList(),
+  dureeLectureMin: (json['dureeLectureMin'] as num?)?.toInt() ?? 3,
+);
 
 PodcastItem _podcastDepuisJson(Map<String, dynamic> json) => PodcastItem(
-      id: json['id'] as String,
-      titre: json['titre'] as String? ?? '',
-      langue: json['langue'] as String? ?? 'fr',
-      auteur: _auteurDepuisJson(json['auteur'] as Map<String, dynamic>? ?? const {}),
-      legende: json['legende'] as String? ?? '',
-      hashtags: _listeStrings(json['hashtags']),
-      likes: (json['likes'] as num?)?.toInt() ?? 0,
-      nomLangue: json['nomLangue'] as String? ?? '',
-      voix: _listeStrings(json['voix']),
-      transcript: ((json['transcript'] as List?) ?? const [])
-          .cast<Map<String, dynamic>>()
-          .map((t) => LigneTranscript(
-                t['voix']?.toString() ?? '',
-                t['texte']?.toString() ?? '',
-                (t['debutMs'] as num?)?.toInt() ?? 0,
-              ))
-          .toList(),
-      dureeSec: (json['dureeSec'] as num?)?.toInt() ?? 0,
-    );
+  id: json['id'] as String,
+  titre: json['titre'] as String? ?? '',
+  langue: json['langue'] as String? ?? 'fr',
+  auteur: _auteurDepuisJson(
+    json['auteur'] as Map<String, dynamic>? ?? const {},
+  ),
+  legende: json['legende'] as String? ?? '',
+  hashtags: _listeStrings(json['hashtags']),
+  likes: (json['likes'] as num?)?.toInt() ?? 0,
+  likedByMe: json['likedByMe'] as bool? ?? false,
+  savedByMe: json['savedByMe'] as bool? ?? false,
+  createdAt: json['createdAt'] == null
+      ? null
+      : DateTime.parse(json['createdAt'] as String),
+  nomLangue: json['nomLangue'] as String? ?? '',
+  voix: _listeStrings(json['voix']),
+  transcript: ((json['transcript'] as List?) ?? const [])
+      .cast<Map<String, dynamic>>()
+      .map(
+        (t) => LigneTranscript(
+          t['voix']?.toString() ?? '',
+          t['texte']?.toString() ?? '',
+          (t['debutMs'] as num?)?.toInt() ?? 0,
+        ),
+      )
+      .toList(),
+  dureeSec: (json['dureeSec'] as num?)?.toInt() ?? 0,
+  audioUrl: json['audioUrl'] as String?,
+);

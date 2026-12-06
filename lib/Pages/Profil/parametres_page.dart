@@ -6,17 +6,97 @@ import 'package:provider/provider.dart';
 import '../../Configuration/app_theme.dart';
 import '../../Configuration/langues.dart';
 import '../../Providers/app_state.dart';
+import '../../Repositories/bibliotheque_repository.dart';
 import '../../Repositories/feed_repository.dart';
 import '../../Repositories/profile_repository.dart';
+import '../../Services/stockage_local.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/langue_widgets.dart';
 import '../../Widgets/matieres_widgets.dart';
 import '../Auth/connexion_page.dart';
 import 'forfaits_page.dart';
 
-/// Paramètres : compte, langues, notifications, hors ligne, appareils, aide, déconnexion.
-class ParametresPage extends StatelessWidget {
-  const ParametresPage({super.key});
+/// Paramètres : compte, langues, notifications, stockage local et déconnexion.
+class ParametresPage extends StatefulWidget {
+  final ProfileRepository? repository;
+  final StockageLocal? stockage;
+  const ParametresPage({super.key, this.repository, this.stockage});
+
+  @override
+  State<ParametresPage> createState() => _ParametresPageState();
+}
+
+class _ParametresPageState extends State<ParametresPage> {
+  late final ProfileRepository _profil =
+      widget.repository ?? ProfileRepository.instance;
+  late final StockageLocal _stockage = widget.stockage ?? StockageLocal();
+  String? _erreurStockage;
+
+  @override
+  void initState() {
+    super.initState();
+    final etat = context.read<AppState>();
+    _profil.addListener(_surProfilChange);
+    unawaited(_profil.charger(etat));
+    unawaited(_mesurerStockage());
+  }
+
+  void _surProfilChange() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _profil.removeListener(_surProfilChange);
+    super.dispose();
+  }
+
+  Future<void> _mesurerStockage() async {
+    try {
+      await context.read<AppState>().mesurerStockage(_stockage);
+      if (mounted) setState(() => _erreurStockage = null);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _erreurStockage = 'Impossible de mesurer le stockage local.',
+        );
+      }
+    }
+  }
+
+  Future<void> _editerChamp({
+    required String titre,
+    required String cle,
+    required String valeur,
+  }) async {
+    final etat = context.read<AppState>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DialogueEditionChamp(
+        titre: titre,
+        cle: cle,
+        valeur: valeur,
+        repository: _profil,
+      ),
+    );
+    if (ok == true) {
+      await _profil.charger(etat);
+    }
+  }
+
+  Future<void> _deconnecter() async {
+    final etat = context.read<AppState>();
+    final navigator = Navigator.of(context);
+    await BibliothequeRepository.instance.vider();
+    await FeedRepository.instance.viderSession();
+    _profil.viderDonnees();
+    await etat.deconnecter();
+    if (!mounted) return;
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const ConnexionPage()),
+      (_) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +112,10 @@ class ParametresPage extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const BoutonRetour(),
-                  Text('Paramètres', style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    'Paramètres',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const SizedBox(width: 44),
                 ],
               ),
@@ -41,43 +124,109 @@ class ParametresPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                 children: [
+                  if (_profil.derniereErreur != null && !etat.profilCharge)
+                    _ErreurProfil(
+                      message: _profil.derniereErreur!.message,
+                      onPressed: () => _profil.charger(etat),
+                    ),
+                  if (!etat.profilCharge && _profil.derniereErreur == null)
+                    const LinearProgressIndicator(),
                   _Section(
                     titre: 'Compte',
                     enfants: [
-                      _LigneValeur('Nom', 'Aminata Traoré', onTap: () {}),
-                      _LigneValeur('Numéro WhatsApp', '+223 70 •• •• 12', onTap: () {}),
-                      _LigneValeur('Classe', '${etat.classe} · ${etat.etablissement}', onTap: () {}),
-                      _LigneValeur('Forfait', 'Klemi ${etat.forfait}',
-                          onTap: () => Navigator.of(context).push(routeGlissante(const ForfaitsPage()))),
+                      _LigneValeur(
+                        'Nom',
+                        etat.nom,
+                        onTap: etat.profilCharge
+                            ? () => _editerChamp(
+                                titre: 'Nom',
+                                cle: 'nom',
+                                valeur: etat.nom,
+                              )
+                            : null,
+                      ),
+                      _LigneValeur('Numéro WhatsApp', etat.telephone),
+                      _LigneValeur(
+                        'Classe',
+                        etat.classe,
+                        onTap: etat.profilCharge
+                            ? () => _editerChamp(
+                                titre: 'Classe',
+                                cle: 'classe',
+                                valeur: etat.classe,
+                              )
+                            : null,
+                      ),
+                      _LigneValeur(
+                        'Établissement',
+                        etat.etablissement,
+                        onTap: etat.profilCharge
+                            ? () => _editerChamp(
+                                titre: 'Établissement',
+                                cle: 'etablissement',
+                                valeur: etat.etablissement,
+                              )
+                            : null,
+                      ),
+                      _LigneValeur(
+                        'Forfait',
+                        etat.forfait.isEmpty ? '' : 'Klemi ${etat.forfait}',
+                        onTap: () => Navigator.of(
+                          context,
+                        ).push(routeGlissante(const ForfaitsPage())),
+                      ),
                     ],
                   ),
                   _Section(
                     titre: 'Niveau et matières',
-                    sousTitre: 'Collège, lycée, université, concours : les matières proposées s\'adaptent, et tu peux en ajouter.',
+                    sousTitre:
+                        'Collège, lycée, université, concours : les matières proposées s\'adaptent, et tu peux en ajouter.',
                     enfants: [
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text("Niveau d'études",
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                            const Text(
+                              "Niveau d'études",
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                             const SizedBox(height: 8),
                             SelecteurNiveau(
                               valeur: etat.niveauEtudes,
-                              onChanged: (n) => context.read<AppState>().choisirNiveau(n),
+                              onChanged: (n) async {
+                                await context.read<AppState>().choisirNiveau(n);
+                                await _profil.mettreAJourProfil({
+                                  'niveauEtudes': n.name,
+                                });
+                              },
                             ),
                             const SizedBox(height: 14),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('Mes matières (${etat.matieres.length})',
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                                Text(
+                                  'Mes matières (${etat.matieres.length})',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                                 TextButton(
-                                  onPressed: () => context.read<AppState>().reinitialiserMatieres(),
+                                  onPressed: () => context
+                                      .read<AppState>()
+                                      .reinitialiserMatieres(),
                                   style: TextButton.styleFrom(
-                                      padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                                  child: const Text('Liste par défaut', style: TextStyle(fontSize: 12)),
+                                    padding: EdgeInsets.zero,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: const Text(
+                                    'Liste par défaut',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
                                 ),
                               ],
                             ),
@@ -93,9 +242,12 @@ class ParametresPage extends StatelessWidget {
                     sousTitre:
                         'Les contenus écrits (quiz, fiches) ne sont disponibles qu\'en français ou anglais. Les podcasts le sont aussi en langues locales.',
                     enfants: [
-                      _ChoixLangues(etat: etat),
-                      _LigneValeur("Langue de l'interface", etat.langueInterface.nom,
-                          onTap: () => ouvrirSelecteurLangue(context)),
+                      _ChoixLangues(etat: etat, repository: _profil),
+                      _LigneValeur(
+                        "Langue de l'interface",
+                        etat.langueInterface.nom,
+                        onTap: () => ouvrirSelecteurLangue(context),
+                      ),
                     ],
                   ),
                   _Section(
@@ -108,6 +260,7 @@ class ParametresPage extends StatelessWidget {
                         (v) => _togglePref(
                           context: context,
                           etat: etat,
+                          repository: _profil,
                           cle: 'notifStreak',
                           nouvelleValeur: v,
                           lire: () => etat.notifStreak,
@@ -121,6 +274,7 @@ class ParametresPage extends StatelessWidget {
                         (v) => _togglePref(
                           context: context,
                           etat: etat,
+                          repository: _profil,
                           cle: 'notifNouveauxContenus',
                           nouvelleValeur: v,
                           lire: () => etat.notifNouveauxContenus,
@@ -134,6 +288,7 @@ class ParametresPage extends StatelessWidget {
                         (v) => _togglePref(
                           context: context,
                           etat: etat,
+                          repository: _profil,
                           cle: 'notifResultats',
                           nouvelleValeur: v,
                           lire: () => etat.notifResultats,
@@ -152,6 +307,7 @@ class ParametresPage extends StatelessWidget {
                         (v) => _togglePref(
                           context: context,
                           etat: etat,
+                          repository: _profil,
                           cle: 'telechargerWifiSeulement',
                           nouvelleValeur: v,
                           lire: () => etat.telechargerWifiSeulement,
@@ -165,6 +321,7 @@ class ParametresPage extends StatelessWidget {
                         (v) => _togglePref(
                           context: context,
                           etat: etat,
+                          repository: _profil,
                           cle: 'lectureAutoPodcast',
                           nouvelleValeur: v,
                           lire: () => etat.lectureAutoPodcast,
@@ -179,71 +336,66 @@ class ParametresPage extends StatelessWidget {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('Stockage utilisé',
-                                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                                Text('${etat.stockageHorsLigneMo} Mo / 500 Mo',
-                                    style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire)),
+                                const Text(
+                                  'Stockage utilisé',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  '${etat.stockageHorsLigneMo} Mo',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppTheme.texteSecondaire,
+                                  ),
+                                ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: LinearProgressIndicator(
-                                value: etat.stockageHorsLigneMo / 500,
-                                minHeight: 8,
-                                backgroundColor: AppTheme.bordure,
-                                color: AppTheme.bleu,
+                            if (_erreurStockage != null) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                _erreurStockage!,
+                                style: const TextStyle(
+                                  color: AppTheme.rougeFonce,
+                                ),
                               ),
-                            ),
+                              TextButton(
+                                onPressed: _mesurerStockage,
+                                child: const Text('Réessayer'),
+                              ),
+                            ],
                             const SizedBox(height: 8),
                             TextButton(
                               onPressed: etat.stockageHorsLigneMo == 0
                                   ? null
-                                  : () => context.read<AppState>().viderStockage(),
-                              style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                              child: const Text('Libérer l\'espace (garde la liste, retire les fichiers)'),
+                                  : () async {
+                                      await context
+                                          .read<AppState>()
+                                          .viderStockage(_stockage);
+                                      await _mesurerStockage();
+                                    },
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                              ),
+                              child: const Text(
+                                'Libérer l’espace (retire les fichiers de cache)',
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  _Section(
-                    titre: 'Sécurité',
-                    enfants: [
-                      _LigneValeur('Appareils connectés', '2 appareils', onTap: () {}),
-                      _LigneValeur('Mot de passe (connexion e‑mail)', 'Modifier', onTap: () {}),
-                    ],
-                  ),
-                  _Section(
+                  const _Section(
                     titre: 'Aide',
-                    enfants: [
-                      _LigneValeur('Centre d\'aide et WhatsApp support', '', onTap: () {}),
-                      _LigneValeur('Suggérer une fonctionnalité', '', onTap: () {}),
-                      _LigneValeur("Conditions d'utilisation · Confidentialité", '', onTap: () {}),
-                      const _LigneValeur('Version', '1.0.0'),
-                    ],
+                    enfants: [_LigneValeur('Version', '1.0.0')],
                   ),
                   const SizedBox(height: 8),
                   KlemiBoutonSecondaire(
                     libelle: 'Se déconnecter',
                     icone: Icons.logout,
-                    onPressed: () async {
-                      await context.read<AppState>().deconnecter();
-                      if (!context.mounted) return;
-                      Navigator.of(context).pushAndRemoveUntil(
-                        MaterialPageRoute(builder: (_) => const ConnexionPage()),
-                        (_) => false,
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Center(
-                    child: TextButton(
-                      onPressed: () {},
-                      child: const Text('Supprimer mon compte',
-                          style: TextStyle(color: AppTheme.rougeFonce, fontWeight: FontWeight.w700)),
-                    ),
+                    onPressed: _deconnecter,
                   ),
                 ],
               ),
@@ -255,11 +407,83 @@ class ParametresPage extends StatelessWidget {
   }
 }
 
+class _DialogueEditionChamp extends StatefulWidget {
+  final String titre;
+  final String cle;
+  final String valeur;
+  final ProfileRepository repository;
+
+  const _DialogueEditionChamp({
+    required this.titre,
+    required this.cle,
+    required this.valeur,
+    required this.repository,
+  });
+
+  @override
+  State<_DialogueEditionChamp> createState() => _DialogueEditionChampState();
+}
+
+class _DialogueEditionChampState extends State<_DialogueEditionChamp> {
+  late final TextEditingController _controleur;
+
+  @override
+  void initState() {
+    super.initState();
+    _controleur = TextEditingController(text: widget.valeur);
+  }
+
+  @override
+  void dispose() {
+    _controleur.dispose();
+    super.dispose();
+  }
+
+  Future<void> _enregistrer() async {
+    final nouveau = _controleur.text.trim();
+    if (widget.cle == 'nom' && nouveau.isEmpty) return;
+    final enregistre = await widget.repository.mettreAJourProfil({
+      widget.cle: nouveau,
+    });
+    if (!mounted) return;
+    if (enregistre) {
+      Navigator.of(context).pop(true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.repository.derniereErreur?.message ??
+                'Impossible d’enregistrer la modification.',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.titre),
+    content: TextField(
+      controller: _controleur,
+      autofocus: true,
+      decoration: InputDecoration(labelText: widget.titre),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(false),
+        child: const Text('Annuler'),
+      ),
+      TextButton(onPressed: _enregistrer, child: const Text('Enregistrer')),
+    ],
+  );
+}
+
 /// Met à jour une préférence boolean optimiste : flip local immédiat, PATCH
 /// backend en arrière-plan, rollback + snackbar si l'appel échoue.
 Future<void> _togglePref({
   required BuildContext context,
   required AppState etat,
+  required ProfileRepository repository,
   required String cle,
   required bool nouvelleValeur,
   required bool Function() lire,
@@ -267,7 +491,7 @@ Future<void> _togglePref({
 }) async {
   final ancienne = lire();
   etat.majPreference(() => ecrire(nouvelleValeur));
-  final ok = await ProfileRepository.instance.mettreAJourPreference(
+  final ok = await repository.mettreAJourPreference(
     patch: {cle: nouvelleValeur},
     appliquerLocal: () {},
     rollbackLocal: () {
@@ -277,7 +501,9 @@ Future<void> _togglePref({
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Impossible d\'enregistrer la préférence. Réessaie plus tard.'),
+        content: Text(
+          'Impossible d\'enregistrer la préférence. Réessaie plus tard.',
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -290,7 +516,8 @@ Future<void> _togglePref({
 /// - Écoute (5 langues) : gouverne podcasts. Pas de confirmation, moins d'impact.
 class _ChoixLangues extends StatelessWidget {
   final AppState etat;
-  const _ChoixLangues({required this.etat});
+  final ProfileRepository repository;
+  const _ChoixLangues({required this.etat, required this.repository});
 
   @override
   Widget build(BuildContext context) {
@@ -299,8 +526,10 @@ class _ChoixLangues extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Langue de lecture',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          const Text(
+            'Langue de lecture',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 4),
           const Text(
             'Quiz, fiches, flashcards, carte mentale.',
@@ -320,8 +549,10 @@ class _ChoixLangues extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          const Text('Langue d\'écoute',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          const Text(
+            'Langue d\'écoute',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 4),
           const Text(
             'Podcasts : français, anglais, bamanankan, soso, pular.',
@@ -345,7 +576,10 @@ class _ChoixLangues extends StatelessWidget {
     );
   }
 
-  Future<void> _demanderChangementLecture(BuildContext context, Langue nouvelle) async {
+  Future<void> _demanderChangementLecture(
+    BuildContext context,
+    Langue nouvelle,
+  ) async {
     if (etat.langue.id == nouvelle.id) return;
     final confirme = await showDialog<bool>(
       context: context,
@@ -356,8 +590,14 @@ class _ChoixLangues extends StatelessWidget {
           'Les contenus existants restent visibles dans ta bibliothèque.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Annuler')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Continuer')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Continuer'),
+          ),
         ],
       ),
     );
@@ -368,25 +608,26 @@ class _ChoixLangues extends StatelessWidget {
     // Invalider le feed pour recharger dans la nouvelle langue au prochain mount.
     FeedRepository.instance.invaliderTout();
     // Best-effort PATCH backend (silencieux si échec — resync au prochain /me).
-    unawaited(
-      ProfileRepository.instance.mettreAJourProfil({'langue': nouvelle.id}),
-    );
+    unawaited(repository.mettreAJourProfil({'langue': nouvelle.id}));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Tes prochains contenus écrits seront en ${nouvelle.nom}.'),
+        content: Text(
+          'Tes prochains contenus écrits seront en ${nouvelle.nom}.',
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
-  Future<void> _changerLangueAudio(BuildContext context, Langue nouvelle) async {
+  Future<void> _changerLangueAudio(
+    BuildContext context,
+    Langue nouvelle,
+  ) async {
     if (etat.langueAudio.id == nouvelle.id) return;
     await context.read<AppState>().choisirLangueAudio(nouvelle);
     FeedRepository.instance.invaliderTout();
-    unawaited(
-      ProfileRepository.instance.mettreAJourProfil({'langueAudio': nouvelle.id}),
-    );
+    unawaited(repository.mettreAJourProfil({'langueAudio': nouvelle.id}));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -401,7 +642,11 @@ class _ChipLangue extends StatelessWidget {
   final Langue langue;
   final bool selectionnee;
   final VoidCallback onTap;
-  const _ChipLangue({required this.langue, required this.selectionnee, required this.onTap});
+  const _ChipLangue({
+    required this.langue,
+    required this.selectionnee,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -424,6 +669,29 @@ class _ChipLangue extends StatelessWidget {
   }
 }
 
+class _ErreurProfil extends StatelessWidget {
+  final String message;
+  final VoidCallback onPressed;
+  const _ErreurProfil({required this.message, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        children: [
+          Text(message, style: const TextStyle(color: AppTheme.rougeFonce)),
+          TextButton(
+            key: const Key('parametres-profil-reessayer'),
+            onPressed: onPressed,
+            child: const Text('Réessayer'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Section extends StatelessWidget {
   final String titre;
   final String? sousTitre;
@@ -437,12 +705,20 @@ class _Section extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(titre, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          Text(
+            titre,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
           if (sousTitre != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(sousTitre!,
-                  style: const TextStyle(fontSize: 12, color: AppTheme.texteSecondaire)),
+              child: Text(
+                sousTitre!,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.texteSecondaire,
+                ),
+              ),
             ),
           const SizedBox(height: 8),
           Container(
@@ -455,7 +731,8 @@ class _Section extends StatelessWidget {
               children: [
                 for (var i = 0; i < enfants.length; i++) ...[
                   enfants[i],
-                  if (i < enfants.length - 1) const Divider(height: 1, indent: 14, endIndent: 14),
+                  if (i < enfants.length - 1)
+                    const Divider(height: 1, indent: 14, endIndent: 14),
                 ],
               ],
             ),
@@ -480,12 +757,35 @@ class _LigneValeur extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         child: Row(
           children: [
-            Expanded(child: Text(libelle, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))),
+            Expanded(
+              child: Text(
+                libelle,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
             if (valeur.isNotEmpty)
-              Text(valeur, style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire)),
+              Flexible(
+                child: Text(
+                  valeur,
+                  textAlign: TextAlign.right,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.texteSecondaire,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
+              ),
             if (onTap != null) ...[
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right, size: 18, color: AppTheme.texteDiscret),
+              const Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: AppTheme.texteDiscret,
+              ),
             ],
           ],
         ),
@@ -511,8 +811,20 @@ class _LigneSwitch extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(libelle, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                Text(detail, style: const TextStyle(fontSize: 12, color: AppTheme.texteSecondaire)),
+                Text(
+                  libelle,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  detail,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.texteSecondaire,
+                  ),
+                ),
               ],
             ),
           ),

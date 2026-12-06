@@ -34,11 +34,13 @@ class _CarteQuizState extends State<CarteQuiz> {
   int? _choix;
   String? _explicationServeur;
   int? _pointsGagnesServeur;
+  bool? _correctServeur;
+  bool _erreurReponse = false;
   bool _envoiEnCours = false;
   bool _chargementSuivant = false;
   bool _erreurChargement = false;
-  bool _aime = false;
-  bool _garde = false;
+  late bool _aime = widget.quiz.likedByMe;
+  late bool _garde = widget.quiz.savedByMe;
   bool _sauvegardeEnCours = false;
   int _bonnesReponses = 0;
   int _questionsRepondues = 0;
@@ -47,18 +49,17 @@ class _CarteQuizState extends State<CarteQuiz> {
 
   late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
 
-  bool get _repondu => _choix != null;
-  bool get _bonne => _choix == _quiz.bonneReponse;
-  int get _points => _pointsGagnesServeur ?? (_bonne ? 20 : 0);
-  String get _explication => _explicationServeur ?? _quiz.explication;
+  bool get _repondu => _correctServeur != null;
+  bool get _bonne => _correctServeur == true;
+  int get _points => _pointsGagnesServeur ?? 0;
+  String get _explication => _explicationServeur ?? '';
 
   Future<void> _repondre(int i) async {
     if (_repondu || _envoiEnCours) return;
 
-    // Optimiste : on affiche immédiatement la correction locale, puis on
-    // réconcilie avec la réponse serveur (points + explication).
     setState(() {
       _choix = i;
+      _erreurReponse = false;
       _envoiEnCours = true;
     });
 
@@ -69,6 +70,7 @@ class _CarteQuizState extends State<CarteQuiz> {
       setState(() {
         _explicationServeur = reponse.explication;
         _pointsGagnesServeur = reponse.pointsGagnes;
+        _correctServeur = reponse.correct;
         _questionsRepondues++;
         if (reponse.correct) _bonnesReponses++;
         _pointsSerie += reponse.pointsGagnes;
@@ -76,16 +78,15 @@ class _CarteQuizState extends State<CarteQuiz> {
       });
       if (reponse.pointsGagnes > 0) etat.ajouterPoints(reponse.pointsGagnes);
     } catch (_) {
-      // Mode offline, backend indisponible, ou ApiClient pas encore branché
-      // (contexte test) : on tombe en fallback local — jamais bloquer l'UX.
       if (!mounted) return;
       setState(() {
+        _choix = null;
+        _explicationServeur = null;
+        _pointsGagnesServeur = null;
+        _correctServeur = null;
         _envoiEnCours = false;
-        _questionsRepondues++;
-        if (_bonne) _bonnesReponses++;
-        if (_bonne) _pointsSerie += 20;
+        _erreurReponse = true;
       });
-      if (_bonne) etat.ajouterPoints(20);
     }
   }
 
@@ -103,6 +104,8 @@ class _CarteQuizState extends State<CarteQuiz> {
         _choix = null;
         _explicationServeur = null;
         _pointsGagnesServeur = null;
+        _correctServeur = null;
+        _erreurReponse = false;
         _chargementSuivant = false;
       });
     } catch (_) {
@@ -128,7 +131,7 @@ class _CarteQuizState extends State<CarteQuiz> {
         await _api.likeItem(_quiz.id);
       }
     } catch (_) {
-      // Rollback silencieux — resync au prochain fetch du feed.
+      // Restaure l'état serveur connu avant de signaler l'échec.
       if (!mounted) return;
       setState(() {
         _aime = etaitAime;
@@ -214,12 +217,19 @@ class _CarteQuizState extends State<CarteQuiz> {
         children: [
           Row(
             children: [
-              const ChipType(libelle: 'Quiz', icone: Icons.help_outline, couleur: AppTheme.orange),
+              const ChipType(
+                libelle: 'Quiz',
+                icone: Icons.help_outline,
+                couleur: AppTheme.orange,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Question ${q.numero} / ${q.total} · ${q.matiere}',
-                  style: const TextStyle(fontSize: 13, color: AppTheme.texteSecondaire),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.texteSecondaire,
+                  ),
                 ),
               ),
             ],
@@ -244,13 +254,28 @@ class _CarteQuizState extends State<CarteQuiz> {
               etat: !_repondu
                   ? _EtatReponse.neutre
                   : i == q.bonneReponse
-                      ? _EtatReponse.bonne
-                      : i == _choix
-                          ? _EtatReponse.mauvaise
-                          : _EtatReponse.estompee,
+                  ? _EtatReponse.bonne
+                  : i == _choix
+                  ? _EtatReponse.mauvaise
+                  : _EtatReponse.estompee,
               onTap: () => _repondre(i),
             ),
             const SizedBox(height: 10),
+          ],
+          if (_envoiEnCours) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+          ],
+          if (_erreurReponse) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Réponse non enregistrée. Réessaie.',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.rougeFonce,
+              ),
+            ),
           ],
           if (_repondu) ...[
             const SizedBox(height: 4),
@@ -269,18 +294,23 @@ class _CarteQuizState extends State<CarteQuiz> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(_explication,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        height: 1.5,
-                        color: AppTheme.texteCorps,
-                        fontFamilyFallback: AppTheme.famillesSecours,
-                      )),
+                  Text(
+                    _explication,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: AppTheme.texteCorps,
+                      fontFamilyFallback: AppTheme.famillesSecours,
+                    ),
+                  ),
                   if (_erreurChargement) ...[
                     const SizedBox(height: 12),
                     const Text(
                       'Impossible de charger la question suivante. Réessaie.',
-                      style: TextStyle(fontSize: 13, color: AppTheme.rougeFonce),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.rougeFonce,
+                      ),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -288,19 +318,21 @@ class _CarteQuizState extends State<CarteQuiz> {
                     libelle: _chargementSuivant
                         ? 'Chargement…'
                         : q.numero >= q.total
-                            ? 'Voir le résultat'
-                            : 'Question suivante',
+                        ? 'Voir le résultat'
+                        : 'Question suivante',
                     icone: Icons.arrow_forward,
                     couleur: AppTheme.orange,
                     hauteur: 46,
                     onPressed: () {
                       if (q.numero >= q.total) {
                         Navigator.of(context).push(
-                          routeGlissante(ResultatPage(
-                            bonnesReponses: _bonnesReponses,
-                            questions: _questionsRepondues,
-                            pointsGagnes: _pointsSerie,
-                          )),
+                          routeGlissante(
+                            ResultatPage(
+                              bonnesReponses: _bonnesReponses,
+                              questions: _questionsRepondues,
+                              pointsGagnes: _pointsSerie,
+                            ),
+                          ),
                         );
                       } else {
                         _questionSuivante();
@@ -377,8 +409,13 @@ class _Reponse extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
               ),
               alignment: Alignment.center,
-              child: Text(lettre,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              child: Text(
+                lettre,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

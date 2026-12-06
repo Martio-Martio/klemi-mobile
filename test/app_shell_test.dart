@@ -20,7 +20,7 @@ class FeedRepositoryFactice extends FeedRepository {
   final contenusAssures = <String>[];
   final FeedItem item;
 
-  FeedRepositoryFactice(this.item) : super(utiliserMock: true);
+  FeedRepositoryFactice(this.item);
 
   @override
   Future<EtatFeed> rafraichir(
@@ -28,7 +28,7 @@ class FeedRepositoryFactice extends FeedRepository {
     String? lang,
     String? langAudio,
   }) async {
-    rafraichissements++;
+    if (tab == TabFeed.pourToi) rafraichissements++;
     return etat(tab);
   }
 
@@ -69,7 +69,12 @@ void main() {
         baseUrl: 'https://exemple.test/api',
         resoudreLangue: () => 'fr',
         resoudreToken: () async => null,
-        client: MockClient((_) async => http.Response('', 204)),
+        client: MockClient(
+          (_) async => http.Response(
+            '{"items":[],"nextCursor":null,"createurs":[],"tendances":[]}',
+            200,
+          ),
+        ),
       ),
     );
     repo = FeedRepositoryFactice(quiz('quiz-cree'));
