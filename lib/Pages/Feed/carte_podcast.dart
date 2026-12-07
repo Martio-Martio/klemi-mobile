@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../Configuration/app_theme.dart';
 import '../../Models/feed_item.dart';
+import '../../Providers/app_state.dart';
 import '../../Services/lecteur_podcast.dart';
 import '../../Services/mobile_feed_api.dart';
+import '../../Services/telechargements_podcast.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/commentaires_sheet.dart';
@@ -16,6 +19,7 @@ class CartePodcast extends StatefulWidget {
   final String prochain;
   final MobileFeedApi? api;
   final LecteurPodcast? lecteur;
+  final TelechargementsPodcast? telechargements;
 
   const CartePodcast({
     super.key,
@@ -23,6 +27,7 @@ class CartePodcast extends StatefulWidget {
     required this.prochain,
     this.api,
     this.lecteur,
+    this.telechargements,
   });
 
   @override
@@ -37,6 +42,8 @@ class _CartePodcastState extends State<CartePodcast> {
   late final MobileFeedApi _api = widget.api ?? MobileFeedApi();
   late final LecteurPodcast _lecteur =
       widget.lecteur ?? JustAudioLecteurPodcast();
+  late final TelechargementsPodcast _telechargements =
+      widget.telechargements ?? TelechargementsPodcast.instance;
   final List<StreamSubscription<dynamic>> _abonnements = [];
   Duration _position = Duration.zero;
   Duration? _duree;
@@ -45,6 +52,11 @@ class _CartePodcastState extends State<CartePodcast> {
   bool _chargementAudio = false;
   bool _audioInitialise = false;
   String? _erreurAudio;
+  late final List<GlobalKey> _clesLignes = List.generate(
+    widget.podcast.transcript.length,
+    (_) => GlobalKey(),
+  );
+  int _derniereLigne = -1;
 
   int get _positionMs => _position.inMilliseconds;
   int get _dureeMs =>
@@ -57,7 +69,9 @@ class _CartePodcastState extends State<CartePodcast> {
     super.initState();
     _abonnements.addAll([
       _lecteur.positions.listen((position) {
-        if (mounted) setState(() => _position = position);
+        if (!mounted) return;
+        setState(() => _position = position);
+        _scrollerVersLigne(_ligneActive);
       }),
       _lecteur.durees.listen((duree) {
         if (mounted) setState(() => _duree = duree);
@@ -80,13 +94,18 @@ class _CartePodcastState extends State<CartePodcast> {
 
   Future<void> _initialiserAudio() async {
     final url = widget.podcast.audioUrl?.trim();
-    if (url == null || url.isEmpty) {
-      _erreurAudio = 'Audio indisponible pour ce podcast.';
+    final cheminLocal = await _telechargements.cheminLocal(widget.podcast.id);
+    final aUneUrl = url != null && url.isNotEmpty;
+    if (!aUneUrl && cheminLocal == null) {
+      if (!mounted) return;
+      setState(() => _erreurAudio = 'Audio indisponible pour ce podcast.');
       return;
     }
     _chargementAudio = true;
     try {
-      final duree = await _lecteur.charger(url);
+      final duree = cheminLocal != null
+          ? await _lecteur.chargerFichier(cheminLocal)
+          : await _lecteur.charger(url!);
       if (!mounted) return;
       setState(() {
         _duree = duree ?? _duree;
@@ -254,6 +273,22 @@ class _CartePodcastState extends State<CartePodcast> {
       active = i;
     }
     return active;
+  }
+
+  void _scrollerVersLigne(int i) {
+    if (i < 0 || i >= _clesLignes.length) return;
+    if (i == _derniereLigne) return;
+    _derniereLigne = i;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _clesLignes[i].currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+        alignment: 0.3,
+      );
+    });
   }
 
   @override
@@ -467,10 +502,11 @@ class _CartePodcastState extends State<CartePodcast> {
                         color: AppTheme.navy,
                       ),
                     ),
-                    _Petit(
-                      icone: Icons.download_outlined,
-                      onTap: () =>
-                          _indisponible('Le téléchargement arrive bientôt.'),
+                    _BoutonTelechargement(
+                      podcastId: widget.podcast.id,
+                      audioUrl: widget.podcast.audioUrl,
+                      service: _telechargements,
+                      surMessage: _indisponible,
                     ),
                   ],
                 ),
@@ -480,6 +516,7 @@ class _CartePodcastState extends State<CartePodcast> {
           const SizedBox(height: 14),
           for (var i = 0; i < p.transcript.length; i++)
             _LigneTranscription(
+              key: _clesLignes[i],
               ligne: p.transcript[i],
               active: i == _ligneActive,
               couleurVoix: p.transcript[i].voix == p.voix.first
@@ -528,10 +565,9 @@ class _Voix extends StatelessWidget {
 }
 
 class _Petit extends StatelessWidget {
-  final String? libelle;
-  final IconData? icone;
+  final String libelle;
   final VoidCallback? onTap;
-  const _Petit({this.libelle, this.icone, this.onTap});
+  const _Petit({required this.libelle, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -546,16 +582,213 @@ class _Petit extends StatelessWidget {
           border: Border.all(color: AppTheme.bordure),
         ),
         alignment: Alignment.center,
-        child: icone != null
-            ? Icon(icone, size: 20, color: AppTheme.navy)
-            : Text(
-                libelle ?? '',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+        child: Text(
+          libelle,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+        ),
       ),
+    );
+  }
+}
+
+class _BoutonTelechargement extends StatefulWidget {
+  final String podcastId;
+  final String? audioUrl;
+  final TelechargementsPodcast service;
+  final void Function(String message) surMessage;
+
+  const _BoutonTelechargement({
+    required this.podcastId,
+    required this.audioUrl,
+    required this.service,
+    required this.surMessage,
+  });
+
+  @override
+  State<_BoutonTelechargement> createState() => _BoutonTelechargementState();
+}
+
+class _BoutonTelechargementState extends State<_BoutonTelechargement>
+    with SingleTickerProviderStateMixin {
+  late EtatTelechargement _etat = widget.service.etat(widget.podcastId);
+  StreamSubscription<EtatTelechargement>? _abonnement;
+  late final AnimationController _pulsation;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulsation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    _abonnement = widget.service.suivre(widget.podcastId).listen((e) {
+      if (!mounted) return;
+      final termineAvant = _etat.termine;
+      setState(() => _etat = e);
+      if (e.enCours && !_pulsation.isAnimating) {
+        _pulsation.repeat(reverse: true);
+      } else if (!e.enCours && _pulsation.isAnimating) {
+        _pulsation.stop();
+      }
+      if (e.termine && !termineAvant) {
+        widget.surMessage('Podcast disponible hors ligne.');
+      } else if (e.statut == StatutTelechargement.erreur && e.message != null) {
+        widget.surMessage(e.message!);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_abonnement?.cancel());
+    _pulsation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _basculer() async {
+    if (_etat.termine) {
+      final confirmer = await _confirmerSuppression();
+      if (confirmer == true) {
+        await widget.service.supprimer(widget.podcastId);
+      }
+      return;
+    }
+    if (_etat.enCours) return;
+    final url = widget.audioUrl?.trim();
+    if (url == null || url.isEmpty) {
+      widget.surMessage('Aucune piste à télécharger.');
+      return;
+    }
+    final wifiSeulement = context.read<AppState>().telechargerWifiSeulement;
+    await widget.service.telecharger(
+      widget.podcastId,
+      url,
+      wifiSeulement: wifiSeulement,
+    );
+  }
+
+  Future<bool?> _confirmerSuppression() {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Supprimer le téléchargement ?'),
+        content: const Text(
+          'Ce podcast ne sera plus disponible hors ligne.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = _etat;
+    final enCours = e.enCours;
+    final termine = e.termine;
+    final erreur = e.statut == StatutTelechargement.erreur;
+    final couleurBordure = termine
+        ? AppTheme.vert
+        : erreur
+        ? AppTheme.rougeFonce
+        : AppTheme.bordure;
+    final couleurIcone = termine
+        ? AppTheme.vertFonce
+        : erreur
+        ? AppTheme.rougeFonce
+        : AppTheme.navy;
+    final icone = termine
+        ? Icons.download_done
+        : erreur
+        ? Icons.refresh
+        : Icons.download_outlined;
+    final tooltip = termine
+        ? 'Disponible hors ligne — appuie pour supprimer'
+        : enCours
+        ? 'Téléchargement en cours'
+        : erreur
+        ? 'Téléchargement échoué — réessayer'
+        : 'Télécharger pour écouter hors ligne';
+
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: const Key('podcast-telecharger'),
+        onTap: _basculer,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: couleurBordure),
+            color: termine ? AppTheme.vertClair : null,
+          ),
+          alignment: Alignment.center,
+          child: enCours
+              ? _ProgressionCirculaire(
+                  progression: e.indetermine ? null : e.progression,
+                  animation: _pulsation,
+                )
+              : Icon(icone, size: 20, color: couleurIcone),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProgressionCirculaire extends StatelessWidget {
+  /// `null` → mode indéterminé (serveur sans Content-Length).
+  final double? progression;
+  final Animation<double> animation;
+
+  const _ProgressionCirculaire({
+    required this.progression,
+    required this.animation,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        SizedBox(
+          width: 28,
+          height: 28,
+          child: CircularProgressIndicator(
+            value: progression,
+            strokeWidth: 3,
+            backgroundColor: AppTheme.bordure,
+            valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.bleu),
+          ),
+        ),
+        if (progression != null)
+          Text(
+            '${(progression! * 100).round()}',
+            style: const TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.navy,
+            ),
+          )
+        else
+          FadeTransition(
+            opacity: animation,
+            child: const Icon(
+              Icons.download_rounded,
+              size: 12,
+              color: AppTheme.bleu,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -565,6 +798,7 @@ class _LigneTranscription extends StatelessWidget {
   final bool active;
   final Color couleurVoix;
   const _LigneTranscription({
+    super.key,
     required this.ligne,
     required this.active,
     required this.couleurVoix,

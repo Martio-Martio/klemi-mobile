@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../Configuration/app_theme.dart';
 import '../Models/feed_item.dart';
 import '../Models/social.dart';
 import '../Pages/Social/profil_createur_page.dart';
+import '../Providers/app_state.dart';
+import '../Services/api_exception.dart';
+import '../Services/social_api.dart';
 import 'klemi_widgets.dart';
 
 /// Gabarit commun des cartes du feed : contenu au centre, rail d'actions à
@@ -95,72 +101,158 @@ class ActionRail {
   const ActionRail(this.icone, this.libelle, {this.onTap});
 }
 
-class _Rail extends StatelessWidget {
+class _Rail extends StatefulWidget {
   final FeedItem item;
   final List<ActionRail> actions;
   const _Rail({required this.item, required this.actions});
 
   @override
+  State<_Rail> createState() => _RailState();
+}
+
+class _RailState extends State<_Rail> {
+  bool _afficheCoche = false;
+  bool _enCours = false;
+  Timer? _timerCoche;
+  late final SocialApi _api = SocialApi();
+
+  @override
+  void dispose() {
+    _timerCoche?.cancel();
+    super.dispose();
+  }
+
+  void _ouvrirProfil() {
+    final auteur = widget.item.auteur;
+    if (auteur.id.isEmpty) return;
+    Navigator.of(context).push(
+      routeGlissante(
+        ProfilCreateurPage(
+          createur: Createur(
+            id: auteur.id,
+            pseudo: auteur.pseudo,
+            nom: auteur.pseudo,
+            etablissement: auteur.etablissement,
+            initiales: auteur.initiales,
+            abonnes: 0,
+            contenus: 0,
+            bio: '',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _suivreRapide() async {
+    final auteur = widget.item.auteur;
+    if (auteur.id.isEmpty || _enCours) return;
+    final etat = context.read<AppState>();
+    if (etat.suit(auteur.id)) return;
+    setState(() {
+      _enCours = true;
+      _afficheCoche = true;
+    });
+    etat.definirSuivi(auteur.id, true);
+    _timerCoche?.cancel();
+    _timerCoche = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _afficheCoche = false);
+    });
+    try {
+      await _api.follow(auteur.id);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      etat.definirSuivi(auteur.id, false);
+      setState(() => _afficheCoche = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de suivre ${auteur.pseudo} (${e.statusCode}).',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      etat.definirSuivi(auteur.id, false);
+      setState(() => _afficheCoche = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de suivre ${auteur.pseudo}.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enCours = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final auteur = widget.item.auteur;
+    AppState? etat;
+    try {
+      etat = context.watch<AppState>();
+    } catch (_) {
+      etat = null;
+    }
+    final suivi =
+        etat != null && auteur.id.isNotEmpty && etat.suit(auteur.id);
+    final estMoi =
+        etat != null && etat.monId.isNotEmpty && auteur.id == etat.monId;
+    final montrerBadge =
+        auteur.id.isNotEmpty && !estMoi && (!suivi || _afficheCoche);
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
-          onTap: item.auteur.id.isEmpty
-              ? null
-              : () {
-                  final auteur = item.auteur;
-                  Navigator.of(context).push(
-                    routeGlissante(
-                      ProfilCreateurPage(
-                        createur: Createur(
-                          id: auteur.id,
-                          pseudo: auteur.pseudo,
-                          nom: auteur.pseudo,
-                          etablissement: auteur.etablissement,
-                          initiales: auteur.initiales,
-                          abonnes: 0,
-                          contenus: 0,
-                          bio: '',
-                        ),
-                      ),
-                    ),
-                  );
-                },
-          customBorder: const CircleBorder(),
-          child: SizedBox(
-            width: 52,
-            height: 56,
-            child: Stack(
-              alignment: Alignment.topCenter,
-              children: [
-                Avatar(
-                  initiales: item.auteur.initiales,
-                  taille: 46,
-                  bordure: true,
+        SizedBox(
+          width: 52,
+          height: 56,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            clipBehavior: Clip.none,
+            children: [
+              Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const Key('rail-avatar'),
+                  onTap: auteur.id.isEmpty ? null : _ouvrirProfil,
+                  child: Avatar(
+                    initiales: auteur.initiales,
+                    taille: 46,
+                    bordure: true,
+                  ),
                 ),
+              ),
+              if (montrerBadge)
                 Positioned(
                   bottom: 0,
-                  child: Container(
-                    width: 18,
-                    height: 18,
-                    decoration: const BoxDecoration(
-                      color: AppTheme.navy,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.add,
-                      size: 13,
-                      color: AppTheme.blanc,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _afficheCoche ? null : _suivreRapide,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: _afficheCoche ? AppTheme.vert : AppTheme.navy,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppTheme.blanc, width: 2),
+                      ),
+                      child: Icon(
+                        _afficheCoche ? Icons.check : Icons.add,
+                        size: 12,
+                        color: AppTheme.blanc,
+                      ),
                     ),
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
-        for (final a in actions) ...[
+        for (final a in widget.actions) ...[
           _BoutonRail(action: a),
           const SizedBox(height: 10),
         ],

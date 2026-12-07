@@ -57,6 +57,7 @@ class AppState extends ChangeNotifier {
   String forfait = '';
   String nom = '';
   String telephone = '';
+  String monId = '';
 
   String get initiales {
     final parties = nom.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
@@ -259,6 +260,7 @@ class AppState extends ChangeNotifier {
     forfait = '';
     nom = '';
     telephone = '';
+    monId = '';
     bonnesReponsesSerie = 0;
     questionsSerie = 0;
     suivis = {};
@@ -332,6 +334,7 @@ class AppState extends ChangeNotifier {
     final prefs = p.preferences;
 
     // Profil
+    monId = profil['id'] as String? ?? monId;
     nom = profil['nom'] as String? ?? nom;
     telephone = profil['phone'] as String? ?? telephone;
     final idLangue = profil['langue'] as String?;

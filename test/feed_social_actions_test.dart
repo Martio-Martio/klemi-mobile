@@ -383,7 +383,7 @@ void ajouterTests() {
       _envelopper(CarteFiche(fiche: _fiche, prochain: 'Podcast')),
     );
 
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.byKey(const Key('rail-avatar')));
     await tester.pumpAndSettle();
 
     expect(find.text('Prof Koné'), findsOneWidget);
@@ -434,8 +434,22 @@ void ajouterTests() {
     },
   );
 
+  testWidgets('Le partage d’un podcast affiche un retour explicite', (
+    tester,
+  ) async {
+    await _configurerTaille(tester);
+    _brancherApi((_) => http.Response('{}', 200));
+    await tester.pumpWidget(
+      _envelopper(CartePodcast(podcast: _podcast, prochain: 'Quiz')),
+    );
+
+    await tester.tap(find.text('Partager'));
+    await tester.pump();
+    expect(find.text('Le partage natif arrive bientôt.'), findsOneWidget);
+  });
+
   testWidgets(
-    'Le partage et le téléchargement d’un podcast affichent un retour explicite',
+    'Le bouton télécharger d’un podcast est présent et disponible',
     (tester) async {
       await _configurerTaille(tester);
       _brancherApi((_) => http.Response('{}', 200));
@@ -443,16 +457,8 @@ void ajouterTests() {
         _envelopper(CartePodcast(podcast: _podcast, prochain: 'Quiz')),
       );
 
-      await tester.tap(find.text('Partager'));
-      await tester.pump();
-      expect(find.text('Le partage natif arrive bientôt.'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byIcon(Icons.download_outlined));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Le téléchargement arrive bientôt.'), findsOneWidget);
+      expect(find.byKey(const Key('podcast-telecharger')), findsOneWidget);
+      expect(find.byIcon(Icons.download_outlined), findsOneWidget);
     },
   );
 }

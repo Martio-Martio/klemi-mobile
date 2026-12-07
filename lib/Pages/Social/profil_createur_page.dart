@@ -109,9 +109,18 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
     String id,
   ) async {
     if (_switchEnCours) return;
-    final etaitSuivi = etat.suit(id);
-    // Capture AVANT l'await pour éviter le lint use_build_context_synchronously.
     final messenger = ScaffoldMessenger.of(context);
+    if (id.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Créateur invalide — impossible de suivre.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    final etaitSuivi = etat.suit(id);
+    debugPrint('[suivre] ${etaitSuivi ? "unfollow" : "follow"} id=$id');
 
     etat.basculerSuivi(id);
     setState(() => _switchEnCours = true);
@@ -122,12 +131,19 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
         await _api.follow(id);
       }
     } on ApiException catch (e) {
+      debugPrint(
+        '[suivre] ApiException status=${e.statusCode} code=${e.code} message=${e.message}',
+      );
       etat.basculerSuivi(id); // rollback
       if (!mounted) return;
+      final texte = e.statusCode == 0
+          ? 'Pas de connexion — réessaie quand le réseau sera revenu.'
+          : 'Erreur ${e.statusCode} · ${e.message}';
       messenger.showSnackBar(
-        SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating),
+        SnackBar(content: Text(texte), behavior: SnackBarBehavior.floating),
       );
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('[suivre] Erreur inattendue: $e\n$st');
       etat.basculerSuivi(id);
       if (!mounted) return;
       messenger.showSnackBar(
@@ -169,6 +185,7 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
     final c = _createur;
     final etat = context.watch<AppState>();
     final suivi = etat.suit(c.id);
+    final estMoi = etat.monId.isNotEmpty && c.id == etat.monId;
 
     return Scaffold(
       body: SafeArea(
@@ -236,28 +253,61 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
               ),
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: BoutonSuivre(
-                    suivi: suivi,
-                    onTap: () {
-                      if (_switchEnCours) return;
-                      _basculerSuivi(context, context.read<AppState>(), c.id);
-                    },
-                  ),
+            if (estMoi)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: AppTheme.blanc,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.bordure),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: KlemiBoutonSecondaire(
-                    libelle: 'Message',
-                    icone: Icons.chat_bubble_outline,
-                    hauteur: 44,
-                    onPressed: () {},
-                  ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.person_outline, size: 18, color: AppTheme.navy),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "C'est ton profil public.",
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.texteSecondaire,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: BoutonSuivre(
+                      suivi: suivi,
+                      onTap: () {
+                        if (_switchEnCours) return;
+                        _basculerSuivi(context, context.read<AppState>(), c.id);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: KlemiBoutonSecondaire(
+                      libelle: 'Message',
+                      icone: Icons.chat_bubble_outline,
+                      hauteur: 44,
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('La messagerie arrive bientôt.'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             const SizedBox(height: 20),
             Wrap(
               spacing: 6,

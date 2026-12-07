@@ -6,6 +6,11 @@ abstract class LecteurPodcast {
   Stream<bool> get lectures;
 
   Future<Duration?> charger(String url);
+
+  /// Charge l'audio depuis un fichier local déjà téléchargé. Permet la
+  /// lecture hors ligne sans retoucher le reste du pipeline.
+  Future<Duration?> chargerFichier(String chemin);
+
   Future<void> lire();
   Future<void> pauser();
   Future<void> allerA(Duration position);
@@ -30,6 +35,10 @@ class JustAudioLecteurPodcast implements LecteurPodcast {
 
   @override
   Future<Duration?> charger(String url) => _player.setUrl(url);
+
+  @override
+  Future<Duration?> chargerFichier(String chemin) =>
+      _player.setFilePath(chemin);
 
   @override
   Future<void> lire() => _player.play();

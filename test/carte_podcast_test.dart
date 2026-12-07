@@ -7,9 +7,13 @@ import 'package:klemi/Configuration/api_client.dart';
 import 'package:klemi/Configuration/app_theme.dart';
 import 'package:klemi/Models/feed_item.dart';
 import 'package:klemi/Pages/Feed/carte_podcast.dart';
+import 'package:klemi/Providers/app_state.dart';
 import 'package:klemi/Services/lecteur_podcast.dart';
 import 'package:klemi/Services/mobile_feed_api.dart';
+import 'package:klemi/Services/telechargements_podcast.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _LecteurPodcastFactice implements LecteurPodcast {
   final _positions = StreamController<Duration>.broadcast();
@@ -34,6 +38,17 @@ class _LecteurPodcastFactice implements LecteurPodcast {
   Future<Duration?> charger(String url) async {
     if (echouerChargement) throw StateError('Flux illisible');
     urlsChargees.add(url);
+    const duree = Duration(seconds: 90);
+    _durees.add(duree);
+    return duree;
+  }
+
+  final fichiersCharges = <String>[];
+
+  @override
+  Future<Duration?> chargerFichier(String chemin) async {
+    if (echouerChargement) throw StateError('Fichier illisible');
+    fichiersCharges.add(chemin);
     const duree = Duration(seconds: 90);
     _durees.add(duree);
     return duree;
@@ -88,6 +103,10 @@ PodcastItem _podcast({String? audioUrl = 'https://exemple.test/episode.mp3'}) =>
     );
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   Future<_LecteurPodcastFactice> afficher(
     WidgetTester tester, {
     String? audioUrl = 'https://exemple.test/episode.mp3',
@@ -103,17 +122,22 @@ void main() {
         client: MockClient((_) async => http.Response('{}', 200)),
       ),
     );
+    final telechargements = TelechargementsPodcast();
     await tester.binding.setSurfaceSize(const Size(500, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.theme(),
-        home: Scaffold(
-          body: CartePodcast(
-            podcast: _podcast(audioUrl: audioUrl),
-            prochain: 'Quiz suivant',
-            api: api,
-            lecteur: lecteur,
+      ChangeNotifierProvider<AppState>(
+        create: (_) => AppState(),
+        child: MaterialApp(
+          theme: AppTheme.theme(),
+          home: Scaffold(
+            body: CartePodcast(
+              podcast: _podcast(audioUrl: audioUrl),
+              prochain: 'Quiz suivant',
+              api: api,
+              lecteur: lecteur,
+              telechargements: telechargements,
+            ),
           ),
         ),
       ),

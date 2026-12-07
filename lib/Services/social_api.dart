@@ -190,6 +190,34 @@ class SocialApi {
   Future<void> deleteComment(String commentId) =>
       _client.delete('/mobile/comments/$commentId');
 
+  Future<void> likeComment(String commentId) =>
+      _client.post('/mobile/comments/$commentId/like');
+
+  Future<void> unlikeComment(String commentId) =>
+      _client.delete('/mobile/comments/$commentId/like');
+
+  Future<PageCommentaires> listReplies(
+    String parentId, {
+    String? cursor,
+    int limit = 20,
+  }) async {
+    final reponse =
+        await _client.get(
+              '/mobile/comments/$parentId/replies',
+              query: {'limit': limit, 'cursor': ?cursor},
+            )
+            as Map<String, dynamic>;
+    final items = ((reponse['items'] as List?) ?? const [])
+        .cast<Map<String, dynamic>>()
+        .map(Commentaire.depuisJson)
+        .toList();
+    return PageCommentaires(
+      commentaires: items,
+      curseurSuivant: reponse['nextCursor'] as String?,
+      total: (reponse['total'] as num?)?.toInt() ?? items.length,
+    );
+  }
+
   // ─── Notifications ─────────────────────────────────────────────────────
 
   Future<PageNotifications> listNotifications({

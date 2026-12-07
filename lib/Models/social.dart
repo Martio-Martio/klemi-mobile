@@ -124,6 +124,8 @@ class Commentaire {
   final String texte;
   final DateTime createdAt;
   final int likes;
+  final bool likedByMe;
+  final int nbReponses;
   final bool enseignant;
   const Commentaire({
     this.id = '',
@@ -136,6 +138,8 @@ class Commentaire {
     required this.texte,
     required this.createdAt,
     this.likes = 0,
+    this.likedByMe = false,
+    this.nbReponses = 0,
     this.enseignant = false,
   });
 
@@ -147,6 +151,23 @@ class Commentaire {
     return '${duree.inDays} j';
   }
 
+  Commentaire copier({int? likes, bool? likedByMe, int? nbReponses}) =>
+      Commentaire(
+        id: id,
+        contentId: contentId,
+        contentType: contentType,
+        userId: userId,
+        parentId: parentId,
+        auteur: auteur,
+        initiales: initiales,
+        texte: texte,
+        createdAt: createdAt,
+        likes: likes ?? this.likes,
+        likedByMe: likedByMe ?? this.likedByMe,
+        nbReponses: nbReponses ?? this.nbReponses,
+        enseignant: enseignant,
+      );
+
   factory Commentaire.depuisJson(Map<String, dynamic> json) => Commentaire(
     id: json['id'] as String? ?? '',
     contentId: json['contentId'] as String,
@@ -157,6 +178,10 @@ class Commentaire {
     initiales: json['initiales'] as String? ?? '',
     texte: json['texte'] as String? ?? '',
     createdAt: DateTime.parse(json['createdAt'] as String),
+    likes: (json['likes'] as num?)?.toInt() ?? 0,
+    likedByMe: json['likedByMe'] as bool? ?? false,
+    nbReponses: (json['nbReponses'] as num?)?.toInt() ?? 0,
+    enseignant: json['enseignant'] as bool? ?? false,
   );
 }
 
