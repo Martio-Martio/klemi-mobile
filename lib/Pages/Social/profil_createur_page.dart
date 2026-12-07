@@ -253,9 +253,9 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
               ),
             ),
             const SizedBox(height: 14),
-            if (estMoi)
+            if (estMoi) ...[
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
                   color: AppTheme.blanc,
                   borderRadius: BorderRadius.circular(12),
@@ -277,36 +277,37 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
                     ),
                   ],
                 ),
-              )
-            else
-              Row(
-                children: [
-                  Expanded(
-                    child: BoutonSuivre(
-                      suivi: suivi,
-                      onTap: () {
-                        if (_switchEnCours) return;
-                        _basculerSuivi(context, context.read<AppState>(), c.id);
-                      },
-                    ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: BoutonSuivre(
+                    suivi: suivi,
+                    onTap: () {
+                      if (_switchEnCours) return;
+                      _basculerSuivi(context, context.read<AppState>(), c.id);
+                    },
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: KlemiBoutonSecondaire(
-                      libelle: 'Message',
-                      icone: Icons.chat_bubble_outline,
-                      hauteur: 44,
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('La messagerie arrive bientôt.'),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                    ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: KlemiBoutonSecondaire(
+                    libelle: 'Message',
+                    icone: Icons.chat_bubble_outline,
+                    hauteur: 44,
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('La messagerie arrive bientôt.'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
                   ),
-                ],
+                ),
+              ],
               ),
             const SizedBox(height: 20),
             Wrap(

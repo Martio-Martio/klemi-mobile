@@ -179,11 +179,12 @@ class _RailState extends State<_Rail> {
       if (!mounted) return;
       etat.definirSuivi(auteur.id, false);
       setState(() => _afficheCoche = false);
+      final texte = e.code == 'CANNOT_FOLLOW_SELF'
+          ? 'Tu ne peux pas te suivre toi-même.'
+          : 'Impossible de suivre ${auteur.pseudo} (${e.statusCode}).';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Impossible de suivre ${auteur.pseudo} (${e.statusCode}).',
-          ),
+          content: Text(texte),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -266,9 +267,7 @@ class _RailState extends State<_Rail> {
     }
     final suivi =
         etat != null && auteur.id.isNotEmpty && etat.suit(auteur.id);
-    final estMoi =
-        etat != null && etat.monId.isNotEmpty && auteur.id == etat.monId;
-    final montrerBadge = auteur.id.isNotEmpty && !estMoi;
+    final montrerBadge = auteur.id.isNotEmpty;
     final badge = _afficheCoche
         ? _BadgeSuivre.transition
         : suivi
