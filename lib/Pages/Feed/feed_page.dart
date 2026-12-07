@@ -250,12 +250,14 @@ class _FeedPageState extends State<FeedPage> {
                 key: ValueKey('$index-${item.id}'),
                 fiche: item as FicheItem,
                 prochain: prochain,
+                onSuivant: _suivant,
               );
             case TypeContenu.podcast:
               return CartePodcast(
                 key: ValueKey('$index-${item.id}'),
                 podcast: item as PodcastItem,
                 prochain: prochain,
+                onSuivant: _suivant,
               );
           }
         },

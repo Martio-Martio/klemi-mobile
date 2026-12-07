@@ -20,6 +20,7 @@ class CarteFeed extends StatelessWidget {
   final String prochain; // libellé du contenu suivant (« Fiche de révision »)
   final List<ActionRail> actions;
   final Color couleurAccent;
+  final VoidCallback? onProchain;
 
   const CarteFeed({
     super.key,
@@ -28,6 +29,7 @@ class CarteFeed extends StatelessWidget {
     required this.prochain,
     required this.actions,
     required this.couleurAccent,
+    this.onProchain,
   });
 
   @override
@@ -58,28 +60,40 @@ class CarteFeed extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 0, 84, 10),
               child: _Legende(item: item, couleurAccent: couleurAccent),
             ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.keyboard_arrow_up,
-                    size: 16,
-                    color: AppTheme.texteDiscret,
-                  ),
-                  Flexible(
-                    child: Text(
-                      'Glisse vers le haut · $prochain',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.texteDiscret,
+            InkWell(
+              key: const Key('poignee-prochain'),
+              onTap: onProchain,
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.keyboard_arrow_up,
+                      size: 16,
+                      color: AppTheme.texteDiscret,
+                    ),
+                    const SizedBox(width: 2),
+                    Flexible(
+                      child: Text(
+                        onProchain == null
+                            ? 'Glisse vers le haut · $prochain'
+                            : prochain.startsWith('Retour')
+                                ? prochain
+                                : 'Glisse vers le haut · $prochain',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.texteDiscret,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],

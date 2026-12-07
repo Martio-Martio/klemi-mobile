@@ -12,12 +12,14 @@ class CarteFiche extends StatefulWidget {
   final FicheItem fiche;
   final String prochain;
   final MobileFeedApi? api;
+  final VoidCallback? onSuivant;
 
   const CarteFiche({
     super.key,
     required this.fiche,
     required this.prochain,
     this.api,
+    this.onSuivant,
   });
 
   @override
@@ -153,6 +155,7 @@ class _CarteFicheState extends State<CarteFiche> {
       item: f,
       prochain: widget.prochain,
       couleurAccent: AppTheme.vert,
+      onProchain: widget.onSuivant,
       actions: [
         ActionRail(
           _aime ? Icons.favorite : Icons.favorite_border,

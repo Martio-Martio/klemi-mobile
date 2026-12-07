@@ -402,16 +402,22 @@ class _ContenuCreateurPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void retour() => Navigator.of(context).pop();
     final contenu = switch (item) {
       QuizItem quiz => CarteQuiz(
         quiz: quiz,
         prochain: 'Retour au profil',
-        onSuivant: () => Navigator.of(context).pop(),
+        onSuivant: retour,
       ),
-      FicheItem fiche => CarteFiche(fiche: fiche, prochain: 'Retour au profil'),
+      FicheItem fiche => CarteFiche(
+        fiche: fiche,
+        prochain: 'Retour au profil',
+        onSuivant: retour,
+      ),
       PodcastItem podcast => CartePodcast(
         podcast: podcast,
         prochain: 'Retour au profil',
+        onSuivant: retour,
       ),
       _ => throw StateError('Type de contenu inconnu'),
     };

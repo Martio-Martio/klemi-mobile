@@ -20,6 +20,7 @@ class CartePodcast extends StatefulWidget {
   final MobileFeedApi? api;
   final LecteurPodcast? lecteur;
   final TelechargementsPodcast? telechargements;
+  final VoidCallback? onSuivant;
 
   const CartePodcast({
     super.key,
@@ -28,6 +29,7 @@ class CartePodcast extends StatefulWidget {
     this.api,
     this.lecteur,
     this.telechargements,
+    this.onSuivant,
   });
 
   @override
@@ -303,6 +305,7 @@ class _CartePodcastState extends State<CartePodcast> {
       item: p,
       prochain: widget.prochain,
       couleurAccent: AppTheme.bleu,
+      onProchain: widget.onSuivant,
       actions: [
         ActionRail(
           _aime ? Icons.favorite : Icons.favorite_border,

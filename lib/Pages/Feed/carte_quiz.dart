@@ -189,6 +189,7 @@ class _CarteQuizState extends State<CarteQuiz> {
       item: q,
       prochain: widget.prochain,
       couleurAccent: AppTheme.orange,
+      onProchain: widget.onSuivant,
       actions: [
         ActionRail(
           _aime ? Icons.favorite : Icons.favorite_border,
