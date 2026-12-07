@@ -136,9 +136,15 @@ class _ProfilCreateurPageState extends State<ProfilCreateurPage> {
       );
       etat.basculerSuivi(id); // rollback
       if (!mounted) return;
-      final texte = e.statusCode == 0
-          ? 'Pas de connexion — réessaie quand le réseau sera revenu.'
-          : 'Erreur ${e.statusCode} · ${e.message}';
+      final texte = switch (e.code) {
+        'CANNOT_FOLLOW_SELF' => 'Tu ne peux pas te suivre toi-même.',
+        'CREATOR_NOT_FOUND' => 'Ce créateur n’existe plus.',
+        _ when e.statusCode == 0 =>
+          'Pas de connexion — réessaie quand le réseau sera revenu.',
+        _ when e.statusCode == 401 || e.statusCode == 403 =>
+          'Reconnecte-toi pour continuer.',
+        _ => 'Impossible de modifier cet abonnement. Réessaie.',
+      };
       messenger.showSnackBar(
         SnackBar(content: Text(texte), behavior: SnackBarBehavior.floating),
       );
