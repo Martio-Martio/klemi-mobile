@@ -176,6 +176,23 @@ class _CartePodcastState extends State<CartePodcast> {
     }
   }
 
+  /// Appelée par [_BoutonTelechargement] avant de démarrer un DL : ajoute
+  /// silencieusement le podcast à la bibliothèque s'il n'y est pas déjà, de
+  /// sorte que l'utilisateur le retrouve à côté de l'icône hors ligne.
+  Future<void> _assurerGarde() async {
+    if (_garde || _sauvegardeEnCours) return;
+    _sauvegardeEnCours = true;
+    try {
+      await _api.saveItem(widget.podcast.id);
+      if (!mounted) return;
+      setState(() => _garde = true);
+    } catch (_) {
+      // Silencieux : ne pas bloquer le téléchargement si le save échoue.
+    } finally {
+      _sauvegardeEnCours = false;
+    }
+  }
+
   static const _barres = [
     18,
     30,
@@ -510,6 +527,7 @@ class _CartePodcastState extends State<CartePodcast> {
                       audioUrl: widget.podcast.audioUrl,
                       service: _telechargements,
                       surMessage: _indisponible,
+                      surDebutTelechargement: _assurerGarde,
                     ),
                   ],
                 ),
@@ -599,12 +617,14 @@ class _BoutonTelechargement extends StatefulWidget {
   final String? audioUrl;
   final TelechargementsPodcast service;
   final void Function(String message) surMessage;
+  final Future<void> Function()? surDebutTelechargement;
 
   const _BoutonTelechargement({
     required this.podcastId,
     required this.audioUrl,
     required this.service,
     required this.surMessage,
+    this.surDebutTelechargement,
   });
 
   @override
@@ -663,6 +683,10 @@ class _BoutonTelechargementState extends State<_BoutonTelechargement>
       return;
     }
     final wifiSeulement = context.read<AppState>().telechargerWifiSeulement;
+    // Ajoute le podcast à la bibliothèque avant le DL pour qu'il soit
+    // retrouvable dans « Ma bibliothèque » dès le départ. Silencieux si
+    // déjà gardé ou si le serveur refuse.
+    await widget.surDebutTelechargement?.call();
     await widget.service.telecharger(
       widget.podcastId,
       url,

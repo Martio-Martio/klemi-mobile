@@ -88,6 +88,11 @@ class TelechargementsPodcast {
     return _chemins[id];
   }
 
+  /// Vue synchrone des ids de podcasts téléchargés localement. Repose sur
+  /// l'index déjà chargé via [cheminLocal] (ou le warm-up `main.dart`) ;
+  /// retourne un ensemble vide tant que l'index n'est pas initialisé.
+  Set<String> get idsTelechargesSync => _chemins.keys.toSet();
+
   /// État synchrone connu — utile pour initialiser un widget sans attendre
   /// le premier événement du stream.
   EtatTelechargement etat(String id) {

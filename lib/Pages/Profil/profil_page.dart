@@ -11,6 +11,7 @@ import '../../Providers/app_state.dart';
 import '../../Repositories/bibliotheque_repository.dart';
 import '../../Repositories/profile_repository.dart';
 import '../../Services/profile_api.dart';
+import '../../Services/telechargements_podcast.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../Social/notifications_page.dart';
 import 'forfaits_page.dart';
@@ -57,8 +58,14 @@ class _ProfilPageState extends State<ProfilPage> {
     return AnimatedBuilder(
       animation: Listenable.merge([_profil, _biblio]),
       builder: (context, _) {
+        // Un podcast téléchargé localement compte aussi comme « hors ligne »
+        // même si le serveur ne l'a pas encore marqué comme tel.
+        final idsHorsLigne = TelechargementsPodcast.instance.idsTelechargesSync;
         final items = _biblio.entrees
-            .where((entree) => _filtre == 0 || entree.disponibleHorsLigne)
+            .where((entree) =>
+                _filtre == 0 ||
+                entree.disponibleHorsLigne ||
+                idsHorsLigne.contains(entree.item.id))
             .toList();
         return SafeArea(
           bottom: false,

@@ -10,7 +10,7 @@
 - [x] Lot 4 — Profil, bibliothèque, paramètres et forfaits
 - [x] Lot 5 — Supprimer les comportements simulés
 - [x] Lot 6 — Suppression finale et documentation
-- [ ] Vérifications globales et scénario réel de bout en bout
+- [x] Vérifications globales et scénario réel de bout en bout (automatisées — scénario e2e manuel à faire sur device/simulateur)
 
 ## Contexte
 
