@@ -17,7 +17,10 @@ class JobProcessingTracker extends StatefulWidget {
 }
 
 class _JobProcessingTrackerState extends State<JobProcessingTracker> {
+  static const _delaiAffichageSucces = Duration(seconds: 4);
+
   bool _developpe = false;
+  Timer? _expirationSucces;
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +28,7 @@ class _JobProcessingTrackerState extends State<JobProcessingTracker> {
       animation: widget.suivi,
       builder: (context, _) {
         final jobs = widget.suivi.jobs;
+        _gererExpirationSucces(jobs);
         if (jobs.isEmpty) return const SizedBox.shrink();
         return Container(
           width: double.infinity,
@@ -43,6 +47,25 @@ class _JobProcessingTrackerState extends State<JobProcessingTracker> {
         );
       },
     );
+  }
+
+  void _gererExpirationSucces(List<JobSuivi> jobs) {
+    if (jobs.every((job) => !job.termine)) {
+      _expirationSucces?.cancel();
+      _expirationSucces = null;
+      return;
+    }
+    _expirationSucces ??= Timer(_delaiAffichageSucces, () {
+      _expirationSucces = null;
+      if (!mounted) return;
+      final succes = widget.suivi.jobs
+          .where((job) => job.termine)
+          .map((job) => job.jobId)
+          .toList();
+      for (final jobId in succes) {
+        unawaited(widget.suivi.retirer(jobId));
+      }
+    });
   }
 
   Widget _vueReduite(List<JobSuivi> jobs) {
@@ -287,4 +310,10 @@ class _JobProcessingTrackerState extends State<JobProcessingTracker> {
     TypeCreation.fiche => 'Fiche de révision',
     TypeCreation.podcast => 'Podcast',
   };
+
+  @override
+  void dispose() {
+    _expirationSucces?.cancel();
+    super.dispose();
+  }
 }

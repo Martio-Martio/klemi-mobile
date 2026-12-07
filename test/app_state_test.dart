@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:klemi/Configuration/langues.dart';
 import 'package:klemi/Providers/app_state.dart';
 import 'package:klemi/Services/profile_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -99,4 +100,40 @@ void main() {
       expect(etat.etablissement, 'Lycée réel');
     },
   );
+
+  test('le profil synchronise le chip avec la langue de lecture', () {
+    final etat = AppState();
+
+    etat.definirDepuisProfil(
+      const ProfilUtilisateur(
+        profil: {'langue': 'en'},
+        progression: {},
+        forfait: {},
+        preferences: {},
+      ),
+    );
+
+    expect(etat.langue.id, 'en');
+    expect(etat.langueInterface.id, 'en');
+  });
+
+  test('le profil préserve une langue locale affichée sur le chip', () async {
+    final etat = AppState();
+    await etat.choisirLangue(
+      languesDisponibles.firstWhere((langue) => langue.id == 'bm'),
+    );
+
+    etat.definirDepuisProfil(
+      const ProfilUtilisateur(
+        profil: {'langue': 'en'},
+        progression: {},
+        forfait: {},
+        preferences: {},
+      ),
+    );
+
+    expect(etat.langue.id, 'en');
+    expect(etat.langueInterface.id, 'bm');
+    expect(etat.langueAudio.id, 'bm');
+  });
 }
