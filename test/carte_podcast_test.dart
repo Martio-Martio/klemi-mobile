@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,47 @@ import 'package:klemi/Services/telechargements_podcast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeTelechargements extends TelechargementsPodcast {
+  final _controleur = StreamController<EtatTelechargement>.broadcast();
+  EtatTelechargement etatCourant = const EtatTelechargement();
+  final String? _cheminFake;
+
+  _FakeTelechargements({String? cheminLocalInitial})
+      : _cheminFake = cheminLocalInitial,
+        super(
+          repertoire: () async => Directory.systemTemp,
+          reseauAutorise: _toujoursEnLigne,
+        );
+
+  static Future<bool> _toujoursEnLigne({required bool wifiSeulement}) async =>
+      true;
+
+  @override
+  Future<String?> cheminLocal(String id) async => _cheminFake;
+
+  @override
+  EtatTelechargement etat(String id) => etatCourant;
+
+  @override
+  Stream<EtatTelechargement> suivre(String id) => _controleur.stream;
+
+  @override
+  Future<void> telecharger(
+    String id,
+    String url, {
+    bool wifiSeulement = true,
+  }) async {
+    pousserEtat(
+      const EtatTelechargement(statut: StatutTelechargement.enCours),
+    );
+  }
+
+  void pousserEtat(EtatTelechargement e) {
+    etatCourant = e;
+    _controleur.add(e);
+  }
+}
 
 class _LecteurPodcastFactice implements LecteurPodcast {
   final _positions = StreamController<Duration>.broadcast();
@@ -210,5 +252,92 @@ void main() {
     expect(find.text('Impossible de charger ce podcast.'), findsOneWidget);
     expect(find.text('00:00'), findsOneWidget);
     expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+  });
+
+  testWidgets('si téléchargé, le lecteur ouvre le fichier local plutôt que l\'URL',
+      (tester) async {
+    final lecteur = _LecteurPodcastFactice();
+    final telechargements =
+        _FakeTelechargements(cheminLocalInitial: '/tmp/local/p1.mp3');
+    final api = MobileFeedApi(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => 'tok',
+        client: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    );
+    await tester.binding.setSurfaceSize(const Size(500, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>(
+        create: (_) => AppState(),
+        child: MaterialApp(
+          theme: AppTheme.theme(),
+          home: Scaffold(
+            body: CartePodcast(
+              podcast: _podcast(),
+              prochain: 'Quiz',
+              api: api,
+              lecteur: lecteur,
+              telechargements: telechargements,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(lecteur.urlsChargees, isEmpty);
+    expect(lecteur.fichiersCharges, ['/tmp/local/p1.mp3']);
+  });
+
+  testWidgets('pendant le téléchargement, le bouton affiche la progression',
+      (tester) async {
+    final lecteur = _LecteurPodcastFactice();
+    final telechargements = _FakeTelechargements();
+    final api = MobileFeedApi(
+      ApiClient(
+        baseUrl: 'https://exemple.test/api',
+        resoudreLangue: () => 'fr',
+        resoudreToken: () async => 'tok',
+        client: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    );
+    await tester.binding.setSurfaceSize(const Size(500, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>(
+        create: (_) => AppState(),
+        child: MaterialApp(
+          theme: AppTheme.theme(),
+          home: Scaffold(
+            body: CartePodcast(
+              podcast: _podcast(),
+              prochain: 'Quiz',
+              api: api,
+              lecteur: lecteur,
+              telechargements: telechargements,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Avant : icône download, pas de progression.
+    expect(find.byKey(const Key('podcast-telecharger')), findsOneWidget);
+
+    telechargements.pousserEtat(const EtatTelechargement(
+      statut: StatutTelechargement.enCours,
+      octetsRecus: 50,
+      octetsTotal: 100,
+    ));
+    // Deux pump : un pour drainer le microtask du stream, un pour repeindre.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(find.text('50'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 }

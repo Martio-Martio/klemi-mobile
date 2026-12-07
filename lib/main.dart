@@ -15,6 +15,7 @@ import 'Services/offline_queue.dart';
 import 'Services/push_router.dart';
 import 'Services/push_service.dart';
 import 'Services/sentry_service.dart';
+import 'Services/telechargements_podcast.dart';
 import 'Widgets/custom_animation.dart';
 import 'splash_screen.dart';
 
@@ -37,6 +38,11 @@ Future<void> main() async {
 
     // Démarre la file d'actions offline (rejoue à la reconnexion).
     unawaited(OfflineQueue.instance.demarrer());
+
+    // Pré-charge l'index des podcasts téléchargés et purge les entrées
+    // dont le fichier a disparu — rend `cheminLocal` instantané dès la
+    // première carte podcast ouverte.
+    unawaited(TelechargementsPodcast.instance.cheminLocal(''));
 
     // Tente d'activer FCM. Si les configs natives (google-services.json /
     // GoogleService-Info.plist) ne sont pas en place, on reste en mode stub

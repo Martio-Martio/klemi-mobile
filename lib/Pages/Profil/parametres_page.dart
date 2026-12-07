@@ -10,6 +10,7 @@ import '../../Repositories/bibliotheque_repository.dart';
 import '../../Repositories/feed_repository.dart';
 import '../../Repositories/profile_repository.dart';
 import '../../Services/stockage_local.dart';
+import '../../Services/telechargements_podcast.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/langue_widgets.dart';
 import '../../Widgets/matieres_widgets.dart';
@@ -20,7 +21,13 @@ import 'forfaits_page.dart';
 class ParametresPage extends StatefulWidget {
   final ProfileRepository? repository;
   final StockageLocal? stockage;
-  const ParametresPage({super.key, this.repository, this.stockage});
+  final TelechargementsPodcast? telechargements;
+  const ParametresPage({
+    super.key,
+    this.repository,
+    this.stockage,
+    this.telechargements,
+  });
 
   @override
   State<ParametresPage> createState() => _ParametresPageState();
@@ -30,7 +37,11 @@ class _ParametresPageState extends State<ParametresPage> {
   late final ProfileRepository _profil =
       widget.repository ?? ProfileRepository.instance;
   late final StockageLocal _stockage = widget.stockage ?? StockageLocal();
+  late final TelechargementsPodcast _telechargements =
+      widget.telechargements ?? TelechargementsPodcast.instance;
   String? _erreurStockage;
+  int _octetsPodcasts = 0;
+  int _nbPodcasts = 0;
 
   @override
   void initState() {
@@ -39,6 +50,7 @@ class _ParametresPageState extends State<ParametresPage> {
     _profil.addListener(_surProfilChange);
     unawaited(_profil.charger(etat));
     unawaited(_mesurerStockage());
+    unawaited(_mesurerPodcasts());
   }
 
   void _surProfilChange() {
@@ -62,6 +74,52 @@ class _ParametresPageState extends State<ParametresPage> {
         );
       }
     }
+  }
+
+  Future<void> _mesurerPodcasts() async {
+    try {
+      final octets = await _telechargements.tailleOccupeeOctets();
+      final nb = await _telechargements.nombreTelecharges();
+      if (!mounted) return;
+      setState(() {
+        _octetsPodcasts = octets;
+        _nbPodcasts = nb;
+      });
+    } catch (_) {
+      // Silencieux : la section podcasts se contente d'afficher 0.
+    }
+  }
+
+  Future<void> _supprimerPodcasts() async {
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Supprimer les podcasts téléchargés ?'),
+        content: Text(
+          'Les $_nbPodcasts podcast${_nbPodcasts > 1 ? 's' : ''} téléchargé${_nbPodcasts > 1 ? 's' : ''} ne ser${_nbPodcasts > 1 ? 'ont' : 'a'} plus disponible${_nbPodcasts > 1 ? 's' : ''} hors ligne.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmer != true) return;
+    await _telechargements.purgerTout();
+    await _mesurerPodcasts();
+  }
+
+  String _formatOctets(int octets) {
+    if (octets < 1024) return '$octets o';
+    if (octets < 1024 * 1024) return '${(octets / 1024).toStringAsFixed(0)} Ko';
+    final mo = octets / (1024 * 1024);
+    return '${mo.toStringAsFixed(mo >= 10 ? 0 : 1)} Mo';
   }
 
   Future<void> _editerChamp({
@@ -380,6 +438,40 @@ class _ParametresPageState extends State<ParametresPage> {
                               ),
                               child: const Text(
                                 'Libérer l’espace (retire les fichiers de cache)',
+                              ),
+                            ),
+                            const Divider(height: 24),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _nbPodcasts == 0
+                                      ? 'Podcasts téléchargés'
+                                      : 'Podcasts téléchargés ($_nbPodcasts)',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  _formatOctets(_octetsPodcasts),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppTheme.texteSecondaire,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            TextButton(
+                              onPressed: _nbPodcasts == 0
+                                  ? null
+                                  : _supprimerPodcasts,
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                              ),
+                              child: const Text(
+                                'Supprimer tous les podcasts téléchargés',
                               ),
                             ),
                           ],

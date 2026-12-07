@@ -667,6 +667,14 @@ class _BoutonTelechargementState extends State<_BoutonTelechargement>
     );
   }
 
+  Future<void> _longPress() async {
+    if (!_etat.enCours) return;
+    final confirmer = await _confirmerAnnulation();
+    if (confirmer == true) {
+      await widget.service.annuler(widget.podcastId);
+    }
+  }
+
   Future<bool?> _confirmerSuppression() {
     return showDialog<bool>(
       context: context,
@@ -683,6 +691,28 @@ class _BoutonTelechargementState extends State<_BoutonTelechargement>
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _confirmerAnnulation() {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Annuler le téléchargement ?'),
+        content: const Text(
+          'Le fichier partiel sera supprimé. Tu pourras relancer plus tard.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Continuer'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Annuler le DL'),
           ),
         ],
       ),
@@ -713,7 +743,7 @@ class _BoutonTelechargementState extends State<_BoutonTelechargement>
     final tooltip = termine
         ? 'Disponible hors ligne — appuie pour supprimer'
         : enCours
-        ? 'Téléchargement en cours'
+        ? 'Téléchargement en cours — appui long pour annuler'
         : erreur
         ? 'Téléchargement échoué — réessayer'
         : 'Télécharger pour écouter hors ligne';
@@ -723,6 +753,7 @@ class _BoutonTelechargementState extends State<_BoutonTelechargement>
       child: InkWell(
         key: const Key('podcast-telecharger'),
         onTap: _basculer,
+        onLongPress: enCours ? _longPress : null,
         borderRadius: BorderRadius.circular(12),
         child: Container(
           width: 44,

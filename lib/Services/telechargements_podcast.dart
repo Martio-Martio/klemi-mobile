@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// État du téléchargement d'un podcast — exposé par
 /// [TelechargementsPodcast.suivre] pour piloter la barre de progression.
-enum StatutTelechargement { aucun, enCours, telecharge, erreur }
+enum StatutTelechargement { aucun, enCours, telecharge, erreur, annule }
 
 class EtatTelechargement {
   final StatutTelechargement statut;
@@ -48,19 +48,25 @@ class TelechargementsPodcast {
   final http.Client _client;
   final Connectivity _connectivity;
   final Future<Directory> Function() _repertoire;
+  final Future<bool> Function({required bool wifiSeulement})? _reseauTest;
 
   final Map<String, String> _chemins = {};
   final Map<String, StreamController<EtatTelechargement>> _controleurs = {};
   final Map<String, EtatTelechargement> _etats = {};
+  final Map<String, StreamSubscription<List<int>>> _abonnements = {};
+  final Map<String, IOSink> _flux = {};
+  final Map<String, Completer<void>> _completeurs = {};
   bool _charge = false;
 
   TelechargementsPodcast({
     http.Client? client,
     Connectivity? connectivity,
     Future<Directory> Function()? repertoire,
+    Future<bool> Function({required bool wifiSeulement})? reseauAutorise,
   }) : _client = client ?? http.Client(),
        _connectivity = connectivity ?? Connectivity(),
-       _repertoire = repertoire ?? _repertoireParDefaut;
+       _repertoire = repertoire ?? _repertoireParDefaut,
+       _reseauTest = reseauAutorise;
 
   static TelechargementsPodcast? _instance;
   static TelechargementsPodcast get instance =>
@@ -110,7 +116,9 @@ class TelechargementsPodcast {
   /// Lance le téléchargement si le podcast n'est pas déjà local. Honore la
   /// préférence Wi-Fi uniquement : si l'utilisateur est en data et que
   /// [wifiSeulement] est vrai, l'état bascule en erreur sans consommer le
-  /// réseau mobile.
+  /// réseau mobile. Reprise automatique si un `.part` existe déjà
+  /// (header `Range`) ; retombe sur un DL complet si le serveur ne
+  /// supporte pas la reprise. Annulable via [annuler].
   Future<void> telecharger(
     String id,
     String url, {
@@ -138,39 +146,94 @@ class TelechargementsPodcast {
     final absolu = p.join(base.path, '$id$ext');
     final temp = File('$absolu.part');
 
+    // Reprise : si un .part partiel existe, on demande l'octet suivant.
+    var dejaRecus = 0;
+    if (await temp.exists()) {
+      try {
+        dejaRecus = await temp.length();
+      } on FileSystemException {
+        dejaRecus = 0;
+      }
+    }
+
     _publier(
       id,
-      const EtatTelechargement(statut: StatutTelechargement.enCours),
+      EtatTelechargement(
+        statut: StatutTelechargement.enCours,
+        octetsRecus: dejaRecus,
+      ),
     );
 
+    final completeur = Completer<void>();
+    _completeurs[id] = completeur;
     IOSink? flux;
     try {
       final requete = http.Request('GET', Uri.parse(url));
+      if (dejaRecus > 0) {
+        requete.headers['range'] = 'bytes=$dejaRecus-';
+      }
       final reponse = await _client.send(requete);
+
+      // 416 = .part plus gros que le fichier distant → on repart de zéro.
+      if (reponse.statusCode == 416) {
+        try {
+          await temp.delete();
+        } on FileSystemException {
+          // best effort
+        }
+        // Efface l'état enCours sans notifier pour autoriser la récursion
+        // (telecharger refuse si enCours est actif).
+        _etats.remove(id);
+        await telecharger(id, url, wifiSeulement: wifiSeulement);
+        return;
+      }
       if (reponse.statusCode >= 400) {
         throw http.ClientException(
           'HTTP ${reponse.statusCode}',
           Uri.tryParse(url),
         );
       }
-      final total = reponse.contentLength ?? 0;
-      var recus = 0;
-      flux = temp.openWrite();
-      await for (final chunk in reponse.stream) {
-        flux.add(chunk);
-        recus += chunk.length;
-        _publier(
-          id,
-          EtatTelechargement(
-            statut: StatutTelechargement.enCours,
-            octetsRecus: recus,
-            octetsTotal: total,
-          ),
-        );
-      }
+
+      // 200 OK = serveur ignore Range → repartir de zéro, 206 = reprise.
+      final reprise = reponse.statusCode == 206 && dejaRecus > 0;
+      final tailleReponse = reponse.contentLength ?? 0;
+      final total = reprise ? dejaRecus + tailleReponse : tailleReponse;
+      var recus = reprise ? dejaRecus : 0;
+      flux = reprise
+          ? temp.openWrite(mode: FileMode.append)
+          : temp.openWrite();
+      _flux[id] = flux;
+
+      final abonnement = reponse.stream.listen(
+        (chunk) {
+          flux!.add(chunk);
+          recus += chunk.length;
+          _publier(
+            id,
+            EtatTelechargement(
+              statut: StatutTelechargement.enCours,
+              octetsRecus: recus,
+              octetsTotal: total,
+            ),
+          );
+        },
+        onError: (Object e) {
+          if (!completeur.isCompleted) completeur.completeError(e);
+        },
+        onDone: () {
+          if (!completeur.isCompleted) completeur.complete();
+        },
+        cancelOnError: true,
+      );
+      _abonnements[id] = abonnement;
+      await completeur.future;
+
       await flux.flush();
       await flux.close();
+      _flux.remove(id);
       flux = null;
+      await _abonnements.remove(id)?.cancel();
+      _completeurs.remove(id);
       await temp.rename(absolu);
       _chemins[id] = absolu;
       await _sauvegarder();
@@ -184,17 +247,21 @@ class TelechargementsPodcast {
         ),
       );
     } catch (_) {
+      await _abonnements.remove(id)?.cancel();
+      _flux.remove(id);
+      _completeurs.remove(id);
       try {
         await flux?.close();
       } catch (_) {
         // best effort
       }
-      if (await temp.exists()) {
-        try {
-          await temp.delete();
-        } on FileSystemException {
-          // best effort
-        }
+      // Garde le .part sur erreur : la prochaine tentative reprend d'où
+      // elle s'est arrêtée (si on a reçu au moins un octet).
+      final etatActuel = _etats[id];
+      if (etatActuel?.statut == StatutTelechargement.annule ||
+          etatActuel?.statut == StatutTelechargement.aucun) {
+        // Déjà publié par annuler() — on sort sans écraser.
+        return;
       }
       _publier(
         id,
@@ -203,6 +270,77 @@ class TelechargementsPodcast {
           message: 'Téléchargement interrompu. Réessaie.',
         ),
       );
+    }
+  }
+
+  /// Annule le téléchargement en cours : coupe le stream réseau, ferme le
+  /// fichier partiel et supprime le `.part` pour libérer l'espace. L'état
+  /// repasse à `aucun` (prêt à ré-essayer).
+  Future<void> annuler(String id) async {
+    final etat = _etats[id];
+    if (etat == null || !etat.enCours) return;
+    _publier(
+      id,
+      const EtatTelechargement(statut: StatutTelechargement.annule),
+    );
+    await _abonnements.remove(id)?.cancel();
+    final flux = _flux.remove(id);
+    if (flux != null) {
+      try {
+        await flux.close();
+      } catch (_) {
+        // best effort
+      }
+    }
+    // Débloque le completer de la boucle `telecharger` pour qu'elle sorte
+    // proprement sans publier d'erreur par-dessus notre `annule`.
+    final completeur = _completeurs.remove(id);
+    if (completeur != null && !completeur.isCompleted) {
+      completeur.completeError(const _AnnulationDemandee());
+    }
+    final base = await _repertoire();
+    for (final e in {_devinerExtension(''), '.mp3', '.m4a', '.aac'}) {
+      final partiel = File('${p.join(base.path, '$id$e')}.part');
+      if (await partiel.exists()) {
+        try {
+          await partiel.delete();
+        } on FileSystemException {
+          // best effort
+        }
+      }
+    }
+    _publier(id, const EtatTelechargement());
+  }
+
+  /// Nombre d'octets occupés par les podcasts téléchargés. Agrège la taille
+  /// réelle des fichiers listés dans l'index — pratique pour un compteur
+  /// « Stockage hors ligne » dans les Paramètres.
+  Future<int> tailleOccupeeOctets() async {
+    await _chargerSiNecessaire();
+    var total = 0;
+    for (final chemin in _chemins.values) {
+      try {
+        total += await File(chemin).length();
+      } on FileSystemException {
+        // fichier disparu depuis — ignoré (purgé au prochain restart).
+      }
+    }
+    return total;
+  }
+
+  /// Nombre de podcasts actuellement téléchargés.
+  Future<int> nombreTelecharges() async {
+    await _chargerSiNecessaire();
+    return _chemins.length;
+  }
+
+  /// Supprime tous les podcasts téléchargés et purge l'index. Utilisé par
+  /// l'écran Paramètres pour libérer l'espace en un seul geste.
+  Future<void> purgerTout() async {
+    await _chargerSiNecessaire();
+    final ids = _chemins.keys.toList();
+    for (final id in ids) {
+      await supprimer(id);
     }
   }
 
@@ -226,6 +364,8 @@ class TelechargementsPodcast {
   }
 
   Future<bool> _reseauAutorise({required bool wifiSeulement}) async {
+    final hook = _reseauTest;
+    if (hook != null) return hook(wifiSeulement: wifiSeulement);
     final res = await _connectivity.checkConnectivity();
     final enLigne = res.any((r) => r != ConnectivityResult.none);
     if (!enLigne) return false;
@@ -276,4 +416,11 @@ class TelechargementsPodcast {
     if (ext.isNotEmpty && ext.length <= 5) return ext;
     return '.mp3';
   }
+}
+
+/// Marqueur interne jeté par [TelechargementsPodcast.annuler] pour faire
+/// sortir proprement la boucle de [TelechargementsPodcast.telecharger]
+/// sans publier d'état d'erreur par-dessus `annule`.
+class _AnnulationDemandee implements Exception {
+  const _AnnulationDemandee();
 }

@@ -101,6 +101,8 @@ class ActionRail {
   const ActionRail(this.icone, this.libelle, {this.onTap});
 }
 
+enum _BadgeSuivre { aSuivre, transition, suivi }
+
 class _Rail extends StatefulWidget {
   final FeedItem item;
   final List<ActionRail> actions;
@@ -186,6 +188,59 @@ class _RailState extends State<_Rail> {
     }
   }
 
+  Future<void> _demanderUnfollow() async {
+    final auteur = widget.item.auteur;
+    if (auteur.id.isEmpty || _enCours) return;
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ne plus suivre ${auteur.pseudo} ?'),
+        content: const Text(
+          'Tu ne verras plus ses nouveaux contenus dans ton feed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Ne plus suivre'),
+          ),
+        ],
+      ),
+    );
+    if (confirmer != true || !mounted) return;
+    final etat = context.read<AppState>();
+    setState(() => _enCours = true);
+    etat.definirSuivi(auteur.id, false);
+    try {
+      await _api.unfollow(auteur.id);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      etat.definirSuivi(auteur.id, true); // rollback
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de ne plus suivre ${auteur.pseudo} (${e.statusCode}).',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      etat.definirSuivi(auteur.id, true); // rollback
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de ne plus suivre ${auteur.pseudo}.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enCours = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auteur = widget.item.auteur;
@@ -199,8 +254,12 @@ class _RailState extends State<_Rail> {
         etat != null && auteur.id.isNotEmpty && etat.suit(auteur.id);
     final estMoi =
         etat != null && etat.monId.isNotEmpty && auteur.id == etat.monId;
-    final montrerBadge =
-        auteur.id.isNotEmpty && !estMoi && (!suivi || _afficheCoche);
+    final montrerBadge = auteur.id.isNotEmpty && !estMoi;
+    final badge = _afficheCoche
+        ? _BadgeSuivre.transition
+        : suivi
+        ? _BadgeSuivre.suivi
+        : _BadgeSuivre.aSuivre;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -231,19 +290,34 @@ class _RailState extends State<_Rail> {
                   bottom: 0,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: _afficheCoche ? null : _suivreRapide,
-                    child: Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        color: _afficheCoche ? AppTheme.vert : AppTheme.navy,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppTheme.blanc, width: 2),
-                      ),
-                      child: Icon(
-                        _afficheCoche ? Icons.check : Icons.add,
-                        size: 12,
-                        color: AppTheme.blanc,
+                    onTap: switch (badge) {
+                      _BadgeSuivre.aSuivre => _suivreRapide,
+                      _BadgeSuivre.suivi => _demanderUnfollow,
+                      _BadgeSuivre.transition => null,
+                    },
+                    child: Tooltip(
+                      message: switch (badge) {
+                        _BadgeSuivre.aSuivre => 'Suivre ${auteur.pseudo}',
+                        _BadgeSuivre.transition => 'Suivi',
+                        _BadgeSuivre.suivi => 'Tu suis — appuie pour arrêter',
+                      },
+                      child: Container(
+                        width: badge == _BadgeSuivre.suivi ? 17 : 20,
+                        height: badge == _BadgeSuivre.suivi ? 17 : 20,
+                        decoration: BoxDecoration(
+                          color: badge == _BadgeSuivre.aSuivre
+                              ? AppTheme.navy
+                              : AppTheme.vert,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppTheme.blanc, width: 2),
+                        ),
+                        child: Icon(
+                          badge == _BadgeSuivre.aSuivre
+                              ? Icons.add
+                              : Icons.check,
+                          size: badge == _BadgeSuivre.suivi ? 10 : 12,
+                          color: AppTheme.blanc,
+                        ),
                       ),
                     ),
                   ),
