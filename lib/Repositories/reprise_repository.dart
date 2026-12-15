@@ -1,21 +1,21 @@
 import 'package:flutter/foundation.dart';
 
-import '../Configuration/api_client.dart';
 import '../Models/social.dart';
 import '../Services/api_exception.dart';
 import '../Services/historique_consultation.dart';
+import '../Services/mobile_resume_api.dart';
 
 /// Section « Reprendre » de l'onglet Explorer.
 ///
-/// Tente d'abord l'endpoint backend `/mobile/me/resume` (qui doit renvoyer
-/// les contenus en cours triés par date d'accès). S'il n'existe pas encore
-/// (404) ou échoue, bascule sur l'[HistoriqueConsultation] local (SharedPrefs)
-/// comme stopgap. `enModeLocal` permet à l'UI d'indiquer la source.
+/// Préfère l'endpoint backend `/mobile/me/resume` ; bascule sur
+/// l'[HistoriqueConsultation] local (SharedPrefs) si le serveur renvoie 404
+/// (déploiement progressif) ou échoue. `enModeLocal` permet à l'UI d'indiquer
+/// la source.
 class RepriseRepository extends ChangeNotifier {
-  final ApiClient _client;
+  final MobileResumeApi _api;
   final HistoriqueConsultation _historique;
-  RepriseRepository({ApiClient? client, HistoriqueConsultation? historique})
-      : _client = client ?? ApiClient.instance,
+  RepriseRepository({MobileResumeApi? api, HistoriqueConsultation? historique})
+      : _api = api ?? MobileResumeApi(),
         _historique = historique ?? HistoriqueConsultation();
 
   List<ContenuResume> items = const [];
@@ -28,14 +28,7 @@ class RepriseRepository extends ChangeNotifier {
     erreur = null;
     notifyListeners();
     try {
-      final reponse =
-          await _client.get('/mobile/me/resume', query: {'limit': max})
-              as Map<String, dynamic>;
-      final liste = ((reponse['items'] as List?) ?? const [])
-          .cast<Map<String, dynamic>>()
-          .map((json) => ContenuResumeJson.depuisJson(json))
-          .toList();
-      items = liste;
+      items = await _api.lister(limit: max);
       enModeLocal = false;
     } on ApiException catch (e) {
       // 404 = endpoint pas encore livré backend → fallback local silencieux.

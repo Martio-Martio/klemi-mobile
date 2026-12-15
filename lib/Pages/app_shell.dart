@@ -11,6 +11,7 @@ import '../Repositories/feed_repository.dart';
 import '../Repositories/reprise_repository.dart';
 import '../Services/historique_consultation.dart';
 import '../Services/mobile_feed_api.dart';
+import '../Services/mobile_resume_api.dart';
 import '../Services/push_router.dart';
 import '../Widgets/barre_navigation.dart';
 import '../Widgets/job_processing_tracker.dart';
@@ -33,7 +34,9 @@ class _AppShellState extends State<AppShell> {
   OngletApp _onglet = OngletApp.feed;
   final _ouverture = ValueNotifier<ContenuResume?>(null);
   final _historiqueConsultation = HistoriqueConsultation();
+  late final MobileResumeApi _resumeApi = MobileResumeApi();
   late final RepriseRepository _reprise = RepriseRepository(
+    api: _resumeApi,
     historique: _historiqueConsultation,
   );
   AppState? _etatEcoute;
@@ -181,6 +184,7 @@ class _AppShellState extends State<AppShell> {
     setState(() => _onglet = OngletApp.feed);
     _ouverture.value = c;
     unawaited(_historiqueConsultation.noter(c));
+    unawaited(_resumeApi.enregistrerVue(type: c.type, contenuId: c.id));
     unawaited(_reprise.charger());
   }
 
