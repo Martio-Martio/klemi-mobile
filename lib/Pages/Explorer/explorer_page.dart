@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -24,6 +26,7 @@ class ExplorerPage extends StatefulWidget {
 
 class _ExplorerPageState extends State<ExplorerPage> {
   final _recherche = TextEditingController();
+  final _scroll = ScrollController();
   late final ExplorerRepository _repository =
       widget.repository ?? ExplorerRepository();
   String _requete = '';
@@ -40,6 +43,16 @@ class _ExplorerPageState extends State<ExplorerPage> {
   void initState() {
     super.initState();
     _repository.addListener(_surChangement);
+    _scroll.addListener(_surScroll);
+  }
+
+  void _surScroll() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (position.pixels < position.maxScrollExtent - 240) return;
+    if (_repository.curseurSuivant == null) return;
+    if (_repository.chargementPlus || _repository.enChargement) return;
+    unawaited(_repository.pageSuivante());
   }
 
   @override
@@ -56,6 +69,8 @@ class _ExplorerPageState extends State<ExplorerPage> {
 
   @override
   void dispose() {
+    _scroll.removeListener(_surScroll);
+    _scroll.dispose();
     _repository.removeListener(_surChangement);
     if (widget.repository == null) _repository.dispose();
     _recherche.dispose();
@@ -100,6 +115,7 @@ class _ExplorerPageState extends State<ExplorerPage> {
         color: AppTheme.bleu,
         onRefresh: _lancerRecherche,
         child: ListView(
+          controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
           children: [
@@ -143,6 +159,14 @@ class _ExplorerPageState extends State<ExplorerPage> {
                 ],
               ),
             ),
+            if (_matiere != null) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [_chipFiltreMatiere(_matiere!)],
+              ),
+            ],
             const SizedBox(height: 18),
             if (_repository.enChargement && contenus.isEmpty)
               const Padding(
@@ -369,13 +393,15 @@ class _ExplorerPageState extends State<ExplorerPage> {
                     style: const TextStyle(color: AppTheme.texteDiscret),
                   ),
                 ),
-              if (_repository.curseurSuivant != null)
-                TextButton(
-                  onPressed: _repository.chargementPlus
-                      ? null
-                      : _repository.pageSuivante,
-                  child: Text(
-                    _repository.chargementPlus ? 'Chargement…' : 'Voir plus',
+              if (_repository.chargementPlus)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
                 ),
               if (_repository.erreur != null && contenus.isNotEmpty)
@@ -389,6 +415,24 @@ class _ExplorerPageState extends State<ExplorerPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _chipFiltreMatiere(String matiere) {
+    return InputChip(
+      label: Text('Matière : $matiere'),
+      onDeleted: () => _modifierRecherche(() => _matiere = null),
+      deleteIcon: const Icon(Icons.close, size: 16),
+      backgroundColor: AppTheme.bleuClair,
+      labelStyle: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: AppTheme.navy,
+        fontFamilyFallback: AppTheme.famillesSecours,
+      ),
+      side: const BorderSide(color: AppTheme.bleu),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      visualDensity: VisualDensity.compact,
     );
   }
 
