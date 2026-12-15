@@ -213,6 +213,11 @@ void main() {
       lecteur._positions.add(const Duration(seconds: 25));
       await tester.pumpAndSettle();
       expect(find.text('00:25'), findsOneWidget);
+
+      // La transcription est masquée par défaut (préférence par podcast) —
+      // on la déplie via l'entête pour vérifier la synchro visuelle.
+      await tester.tap(find.textContaining('Afficher la transcription'));
+      await tester.pumpAndSettle();
       final opacity = tester.widget<AnimatedOpacity>(
         find.ancestor(
           of: find.text('Deuxième phrase'),

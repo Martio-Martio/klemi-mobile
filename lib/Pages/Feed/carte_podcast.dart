@@ -8,6 +8,7 @@ import '../../Models/feed_item.dart';
 import '../../Providers/app_state.dart';
 import '../../Services/lecteur_podcast.dart';
 import '../../Services/mobile_feed_api.dart';
+import '../../Services/preferences_transcriptions.dart';
 import '../../Services/telechargements_podcast.dart';
 import '../../Widgets/carte_feed.dart';
 import '../../Widgets/klemi_widgets.dart';
@@ -46,6 +47,8 @@ class _CartePodcastState extends State<CartePodcast> {
       widget.lecteur ?? JustAudioLecteurPodcast();
   late final TelechargementsPodcast _telechargements =
       widget.telechargements ?? TelechargementsPodcast.instance;
+  final _prefTranscription = PreferencesTranscriptions();
+  bool _transcriptionAffichee = false;
   final List<StreamSubscription<dynamic>> _abonnements = [];
   Duration _position = Duration.zero;
   Duration? _duree;
@@ -83,6 +86,19 @@ class _CartePodcastState extends State<CartePodcast> {
       }),
     ]);
     unawaited(_initialiserAudio());
+    unawaited(_chargerPrefTranscription());
+  }
+
+  Future<void> _chargerPrefTranscription() async {
+    final affichee = await _prefTranscription.estAffichee(widget.podcast.id);
+    if (!mounted) return;
+    setState(() => _transcriptionAffichee = affichee);
+  }
+
+  Future<void> _basculerTranscription() async {
+    final nouveau = !_transcriptionAffichee;
+    setState(() => _transcriptionAffichee = nouveau);
+    await _prefTranscription.definir(widget.podcast.id, nouveau);
   }
 
   @override
@@ -535,16 +551,67 @@ class _CartePodcastState extends State<CartePodcast> {
             ),
           ),
           const SizedBox(height: 14),
-          for (var i = 0; i < p.transcript.length; i++)
-            _LigneTranscription(
-              key: _clesLignes[i],
-              ligne: p.transcript[i],
-              active: i == _ligneActive,
-              couleurVoix: p.transcript[i].voix == p.voix.first
-                  ? AppTheme.bleuFonce
-                  : AppTheme.vertFonce,
-            ),
+          _enteteTranscription(p),
+          if (_transcriptionAffichee) ...[
+            const SizedBox(height: 8),
+            for (var i = 0; i < p.transcript.length; i++)
+              _LigneTranscription(
+                key: _clesLignes[i],
+                ligne: p.transcript[i],
+                active: i == _ligneActive,
+                couleurVoix: p.transcript[i].voix == p.voix.first
+                    ? AppTheme.bleuFonce
+                    : AppTheme.vertFonce,
+              ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _enteteTranscription(PodcastItem p) {
+    final nbLignes = p.transcript.length;
+    final hint = _transcriptionAffichee
+        ? 'Masquer la transcription'
+        : nbLignes == 0
+            ? 'Transcription'
+            : 'Afficher la transcription ($nbLignes lignes)';
+    return InkWell(
+      onTap: nbLignes == 0 ? null : _basculerTranscription,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Row(
+          children: [
+            Icon(
+              _transcriptionAffichee
+                  ? Icons.subtitles_outlined
+                  : Icons.subtitles_off_outlined,
+              size: 18,
+              color: AppTheme.texteSecondaire,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                hint,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.texteSecondaire,
+                  fontFamilyFallback: AppTheme.famillesSecours,
+                ),
+              ),
+            ),
+            if (nbLignes > 0)
+              Icon(
+                _transcriptionAffichee
+                    ? Icons.keyboard_arrow_up
+                    : Icons.keyboard_arrow_down,
+                size: 20,
+                color: AppTheme.texteSecondaire,
+              ),
+          ],
+        ),
       ),
     );
   }
