@@ -9,16 +9,37 @@ import '../../Models/feed_item.dart';
 import '../../Models/social.dart';
 import '../../Providers/app_state.dart';
 import '../../Repositories/explorer_repository.dart';
+import '../../Repositories/reprise_repository.dart';
+import '../../Services/api_exception.dart';
+import '../../Services/debouncer.dart';
+import '../../Services/historique_recherche.dart';
+import '../../Services/social_api.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/ligne_contenu.dart';
 import '../../Widgets/matieres_widgets.dart';
+import '../../Widgets/skeleton.dart';
 import '../Social/profil_createur_page.dart';
+
+enum TriContenu { populaire, recent }
+
+extension TriContenuLibelle on TriContenu {
+  String get libelle => switch (this) {
+        TriContenu.populaire => 'Populaire',
+        TriContenu.recent => 'Récent',
+      };
+}
 
 /// Onglet Explorer : recherche, matières, enseignants, tendances.
 class ExplorerPage extends StatefulWidget {
   final void Function(ContenuResume)? onOuvrir;
   final ExplorerRepository? repository;
-  const ExplorerPage({super.key, this.onOuvrir, this.repository});
+  final RepriseRepository? reprise;
+  const ExplorerPage({
+    super.key,
+    this.onOuvrir,
+    this.repository,
+    this.reprise,
+  });
 
   @override
   State<ExplorerPage> createState() => _ExplorerPageState();
@@ -27,14 +48,23 @@ class ExplorerPage extends StatefulWidget {
 class _ExplorerPageState extends State<ExplorerPage> {
   final _recherche = TextEditingController();
   final _scroll = ScrollController();
+  final _debouncer = Debouncer(const Duration(milliseconds: 300));
+  final _historique = HistoriqueRecherche();
+  late final SocialApi _social = SocialApi();
+  final Set<String> _suivisEnCours = <String>{};
   late final ExplorerRepository _repository =
       widget.repository ?? ExplorerRepository();
+  late final RepriseRepository? _reprise = widget.reprise;
   String _requete = '';
   String? _matiere;
   TypeContenu? _type;
+  NiveauEtudes? _niveau;
+  TriContenu _tri = TriContenu.populaire;
   String? _langue;
   String? _langueAudio;
-  bool _rechargementPlanifie = false;
+  NiveauEtudes? _niveauProfil;
+  List<String> _matieresProfil = const [];
+  List<String> _recherchesRecentes = const [];
 
   bool get _enRecherche =>
       _requete.trim().isNotEmpty || _type != null || _matiere != null;
@@ -43,7 +73,16 @@ class _ExplorerPageState extends State<ExplorerPage> {
   void initState() {
     super.initState();
     _repository.addListener(_surChangement);
+    _reprise?.addListener(_surChangement);
     _scroll.addListener(_surScroll);
+    _chargerHistorique();
+    unawaited(_reprise?.charger());
+  }
+
+  Future<void> _chargerHistorique() async {
+    final liste = await _historique.lire();
+    if (!mounted) return;
+    setState(() => _recherchesRecentes = liste);
   }
 
   void _surScroll() {
@@ -61,18 +100,43 @@ class _ExplorerPageState extends State<ExplorerPage> {
     final etat = context.watch<AppState>();
     final langue = etat.langue.id;
     final langueAudio = etat.langueAudio.id;
-    if (_langue == langue && _langueAudio == langueAudio) return;
+    final niveauProfil = etat.niveauEtudes;
+    final matieresProfil = etat.matieres;
+    final premierChargement = _langue == null;
+    final changement = _langue != langue ||
+        _langueAudio != langueAudio ||
+        _niveauProfil != niveauProfil ||
+        !_memeListe(_matieresProfil, matieresProfil);
     _langue = langue;
     _langueAudio = langueAudio;
-    _planifierRecherche();
+    _niveauProfil = niveauProfil;
+    _matieresProfil = List<String>.from(matieresProfil);
+    if (!changement) return;
+    if (premierChargement) {
+      unawaited(_lancerRecherche());
+    } else {
+      _debouncer.run(() {
+        if (mounted) _lancerRecherche();
+      });
+    }
+  }
+
+  bool _memeListe(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
   void dispose() {
+    _debouncer.dispose();
     _scroll.removeListener(_surScroll);
     _scroll.dispose();
     _repository.removeListener(_surChangement);
     if (widget.repository == null) _repository.dispose();
+    _reprise?.removeListener(_surChangement);
     _recherche.dispose();
     super.dispose();
   }
@@ -81,26 +145,90 @@ class _ExplorerPageState extends State<ExplorerPage> {
     if (mounted) setState(() {});
   }
 
-  void _planifierRecherche() {
-    if (_rechargementPlanifie) return;
-    _rechargementPlanifie = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _rechargementPlanifie = false;
-      if (mounted) _lancerRecherche();
-    });
+  Future<void> _lancerRecherche() {
+    _debouncer.cancel();
+    final niveauEffectif = (_niveau ?? _niveauProfil)?.name;
+    return _repository.rechercher(
+      lang: _langue,
+      langAudio: _langueAudio,
+      q: _requete,
+      type: _type,
+      matiere: _matiere,
+      niveau: niveauEffectif,
+      tri: _tri == TriContenu.populaire ? null : _tri.name,
+      matieresUtilisateur: _matieresProfil,
+    );
   }
 
-  Future<void> _lancerRecherche() => _repository.rechercher(
-    lang: _langue,
-    langAudio: _langueAudio,
-    q: _requete,
-    type: _type,
-    matiere: _matiere,
-  );
+  Future<void> _enregistrerRecherche(String q) async {
+    final valeur = q.trim();
+    if (valeur.isEmpty) return;
+    await _historique.ajouter(valeur);
+    final liste = await _historique.lire();
+    if (!mounted) return;
+    setState(() => _recherchesRecentes = liste);
+  }
 
-  void _modifierRecherche(void Function() modification) {
+  void _appliquerRechercheRecente(String q) {
+    _modifierRecherche(() {
+      _recherche.text = q;
+      _requete = q;
+    });
+    _enregistrerRecherche(q);
+  }
+
+  Future<void> _viderHistorique() async {
+    await _historique.vider();
+    if (!mounted) return;
+    setState(() => _recherchesRecentes = const []);
+  }
+
+  Future<void> _basculerSuivi(Createur createur) async {
+    final id = createur.id;
+    if (id.isEmpty || _suivisEnCours.contains(id)) return;
+    final etat = context.read<AppState>();
+    final messenger = ScaffoldMessenger.of(context);
+    final etaitSuivi = etat.suit(id);
+    etat.basculerSuivi(id);
+    setState(() => _suivisEnCours.add(id));
+    try {
+      if (etaitSuivi) {
+        await _social.unfollow(id);
+      } else {
+        await _social.follow(id);
+      }
+    } on ApiException catch (e) {
+      etat.basculerSuivi(id); // rollback
+      if (!mounted) return;
+      final texte = switch (e.code) {
+        'CANNOT_FOLLOW_SELF' => 'Tu ne peux pas te suivre toi-même.',
+        'CREATOR_NOT_FOUND' => 'Ce créateur n’existe plus.',
+        _ when e.statusCode == 0 =>
+          'Pas de connexion — réessaie quand le réseau sera revenu.',
+        _ when e.statusCode == 401 || e.statusCode == 403 =>
+          'Reconnecte-toi pour continuer.',
+        _ => 'Impossible de modifier cet abonnement. Réessaie.',
+      };
+      messenger.showSnackBar(
+        SnackBar(content: Text(texte), behavior: SnackBarBehavior.floating),
+      );
+    } catch (_) {
+      etat.basculerSuivi(id);
+    } finally {
+      if (mounted) setState(() => _suivisEnCours.remove(id));
+    }
+  }
+
+  void _modifierRecherche(void Function() modification, {bool debounce = false}) {
     setState(modification);
-    _lancerRecherche();
+    if (!debounce && _scroll.hasClients) _scroll.jumpTo(0);
+    if (debounce) {
+      _debouncer.run(() {
+        if (mounted) _lancerRecherche();
+      });
+    } else {
+      _lancerRecherche();
+    }
   }
 
   @override
@@ -123,9 +251,11 @@ class _ExplorerPageState extends State<ExplorerPage> {
             const SizedBox(height: 12),
             TextField(
               controller: _recherche,
+              textInputAction: TextInputAction.search,
+              onSubmitted: _enregistrerRecherche,
               onChanged: (valeur) => _modifierRecherche(() {
                 _requete = valeur;
-              }),
+              }, debounce: true),
               decoration: InputDecoration(
                 hintText: 'Matière, niveau, enseignant, mot‑clé…',
                 prefixIcon: const Icon(
@@ -156,6 +286,12 @@ class _ExplorerPageState extends State<ExplorerPage> {
                   _chipType('Fiches', TypeContenu.fiche),
                   const SizedBox(width: 6),
                   _chipType('Podcasts', TypeContenu.podcast),
+                  const SizedBox(width: 12),
+                  _chipNiveau(),
+                  const SizedBox(width: 6),
+                  _chipTri(TriContenu.populaire),
+                  const SizedBox(width: 6),
+                  _chipTri(TriContenu.recent),
                 ],
               ),
             ),
@@ -165,6 +301,59 @@ class _ExplorerPageState extends State<ExplorerPage> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [_chipFiltreMatiere(_matiere!)],
+              ),
+            ],
+            if (!_enRecherche && _recherchesRecentes.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Recherches récentes',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.texteDiscret,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _viderHistorique,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'Effacer',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final q in _recherchesRecentes)
+                    ActionChip(
+                      label: Text(q),
+                      avatar: const Icon(Icons.history, size: 16),
+                      onPressed: () => _appliquerRechercheRecente(q),
+                      backgroundColor: AppTheme.blanc,
+                      labelStyle: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamilyFallback: AppTheme.famillesSecours,
+                      ),
+                      side: const BorderSide(color: AppTheme.bordure),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
               ),
             ],
             const SizedBox(height: 18),
@@ -180,6 +369,40 @@ class _ExplorerPageState extends State<ExplorerPage> {
               )
             else ...[
               if (!_enRecherche) ...[
+                if (_reprise != null && _reprise.items.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      const Expanded(child: _Titre('Reprendre')),
+                      if (_reprise.enModeLocal)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'historique local',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: AppTheme.texteDiscret,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  SizedBox(
+                    height: 120,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _reprise.items.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (_, i) {
+                        final c = _reprise.items[i];
+                        return _CarteReprendre(
+                          contenu: c,
+                          onTap: () => widget.onOuvrir?.call(c),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 Row(
                   children: [
                     const Expanded(child: _Titre('Mes matières')),
@@ -192,7 +415,9 @@ class _ExplorerPageState extends State<ExplorerPage> {
                     ),
                   ],
                 ),
-                GridView.count(
+                if (matieres.isEmpty)
+                  _MatieresVide(onAjouter: () => ouvrirAjoutMatiere(context))
+                else GridView.count(
                   crossAxisCount: 4,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -284,16 +509,17 @@ class _ExplorerPageState extends State<ExplorerPage> {
                     ),
                   ],
                 ),
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Appui long sur une matière pour la retirer · modifiable aussi dans Paramètres.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.texteDiscret,
+                if (matieres.isNotEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Appui long sur une matière pour la retirer · modifiable aussi dans Paramètres.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.texteDiscret,
+                      ),
                     ),
                   ),
-                ),
                 const SizedBox(height: 18),
                 const _Titre('Enseignants à suivre'),
                 if (_repository.createurs.isEmpty)
@@ -306,13 +532,15 @@ class _ExplorerPageState extends State<ExplorerPage> {
                   )
                 else
                   SizedBox(
-                    height: 118,
+                    height: 168,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: _repository.createurs.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 10),
                       itemBuilder: (_, i) {
                         final createur = _repository.createurs[i];
+                        final suivi = etat.suit(createur.id);
+                        final occupe = _suivisEnCours.contains(createur.id);
                         return InkWell(
                           onTap: () => Navigator.of(context).push(
                             routeGlissante(
@@ -324,7 +552,7 @@ class _ExplorerPageState extends State<ExplorerPage> {
                           ),
                           borderRadius: BorderRadius.circular(16),
                           child: Container(
-                            width: 132,
+                            width: 140,
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: AppTheme.blanc,
@@ -359,6 +587,17 @@ class _ExplorerPageState extends State<ExplorerPage> {
                                     color: AppTheme.texteDiscret,
                                   ),
                                 ),
+                                const Spacer(),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: BoutonSuivre(
+                                    suivi: suivi,
+                                    compact: true,
+                                    onTap: occupe
+                                        ? () {}
+                                        : () => _basculerSuivi(createur),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -367,6 +606,11 @@ class _ExplorerPageState extends State<ExplorerPage> {
                     ),
                   ),
                 const SizedBox(height: 18),
+                if (_langueAudioMiseEnAvant(etat.langueAudio.id)) ...[
+                  _TitreLangueAudio(langueAudio: etat.langueAudio.id),
+                  _railLangueAudio(contenus, etat.langueAudio.id),
+                  const SizedBox(height: 14),
+                ],
                 const _Titre('Tendances cette semaine'),
               ] else
                 _Titre(
@@ -374,14 +618,26 @@ class _ExplorerPageState extends State<ExplorerPage> {
                       ? 'Aucun résultat'
                       : '${contenus.length} résultats',
                 ),
-              for (final contenu in contenus) ...[
-                LigneContenu(
-                  contenu: contenu,
-                  sousTitre: contenu.createurPseudo,
-                  onTap: () => widget.onOuvrir?.call(contenu),
-                ),
-                const SizedBox(height: 8),
-              ],
+              if (_repository.enChargement && contenus.isNotEmpty)
+                Opacity(
+                  opacity: 0.6,
+                  child: Column(
+                    children: const [
+                      SkeletonLigne(),
+                      SkeletonLigne(),
+                      SkeletonLigne(),
+                    ],
+                  ),
+                )
+              else
+                for (final contenu in contenus) ...[
+                  LigneContenu(
+                    contenu: contenu,
+                    sousTitre: contenu.createurPseudo,
+                    onTap: () => widget.onOuvrir?.call(contenu),
+                  ),
+                  const SizedBox(height: 8),
+                ],
               if (contenus.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
@@ -415,6 +671,156 @@ class _ExplorerPageState extends State<ExplorerPage> {
           ],
         ),
       ),
+    );
+  }
+
+  static const Set<String> _languesMiseEnAvant = {'bm', 'sus', 'ful'};
+
+  bool _langueAudioMiseEnAvant(String id) => _languesMiseEnAvant.contains(id);
+
+  Widget _railLangueAudio(List<ContenuResume> contenus, String langueAudio) {
+    final filtres = contenus
+        .where((c) => c.langueAudio == langueAudio)
+        .take(10)
+        .toList();
+    if (filtres.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          'Bientôt plus de contenus dans ta langue audio préférée.',
+          style: TextStyle(fontSize: 12, color: AppTheme.texteDiscret),
+        ),
+      );
+    }
+    return SizedBox(
+      height: 92,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: filtres.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (_, i) {
+          final c = filtres[i];
+          return InkWell(
+            onTap: () => widget.onOuvrir?.call(c),
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              width: 180,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.blanc,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.bordure),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.titre,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      fontFamilyFallback: AppTheme.famillesSecours,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    c.createurPseudo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.texteDiscret,
+                      fontFamilyFallback: AppTheme.famillesSecours,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _chipNiveau() {
+    final actif = _niveau != null && _niveau != _niveauProfil;
+    final libelle = (_niveau ?? _niveauProfil)?.libelle ?? 'Niveau';
+    return ActionChip(
+      label: Text(libelle),
+      avatar: const Icon(Icons.school_outlined, size: 16),
+      onPressed: _ouvrirSelecteurNiveau,
+      backgroundColor: actif ? AppTheme.bleuClair : AppTheme.blanc,
+      labelStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: AppTheme.navy,
+      ),
+      side: BorderSide(color: actif ? AppTheme.bleu : AppTheme.bordure),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  Future<void> _ouvrirSelecteurNiveau() async {
+    final choix = await showModalBottomSheet<NiveauEtudes?>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Explorer un autre niveau',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.restart_alt),
+              title: Text('Mon niveau (${_niveauProfil?.libelle ?? '-'})'),
+              onTap: () => Navigator.pop(ctx, null),
+            ),
+            const Divider(height: 1),
+            for (final n in NiveauEtudes.values)
+              ListTile(
+                title: Text(n.libelle),
+                trailing: _niveau == n
+                    ? const Icon(Icons.check, color: AppTheme.bleu)
+                    : null,
+                onTap: () => Navigator.pop(ctx, n),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _modifierRecherche(() => _niveau = choix);
+  }
+
+  Widget _chipTri(TriContenu tri) {
+    final actif = _tri == tri;
+    return ChoiceChip(
+      label: Text(tri.libelle),
+      selected: actif,
+      onSelected: (_) => _modifierRecherche(() => _tri = tri),
+      selectedColor: AppTheme.navy,
+      backgroundColor: AppTheme.blanc,
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: actif ? AppTheme.blanc : AppTheme.navy,
+      ),
+      side: BorderSide(color: actif ? AppTheme.navy : AppTheme.bordure),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      visualDensity: VisualDensity.compact,
     );
   }
 
@@ -517,6 +923,127 @@ class _VueErreur extends StatelessWidget {
           const SizedBox(height: 8),
           Text(message, textAlign: TextAlign.center),
           TextButton(onPressed: onRetry, child: const Text('Réessayer')),
+        ],
+      ),
+    );
+  }
+}
+
+class _CarteReprendre extends StatelessWidget {
+  final ContenuResume contenu;
+  final VoidCallback onTap;
+  const _CarteReprendre({required this.contenu, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final icone = switch (contenu.type) {
+      TypeContenu.quiz => Icons.quiz_outlined,
+      TypeContenu.fiche => Icons.article_outlined,
+      TypeContenu.podcast => Icons.headphones_outlined,
+    };
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: 180,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.blanc,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.bordure),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icone, size: 22, color: AppTheme.navy),
+            const SizedBox(height: 6),
+            Text(
+              contenu.titre,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                fontFamilyFallback: AppTheme.famillesSecours,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              contenu.createurPseudo,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppTheme.texteDiscret,
+                fontFamilyFallback: AppTheme.famillesSecours,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TitreLangueAudio extends StatelessWidget {
+  final String langueAudio;
+  const _TitreLangueAudio({required this.langueAudio});
+
+  @override
+  Widget build(BuildContext context) {
+    final nom = switch (langueAudio) {
+      'bm' => 'bamanankan',
+      'sus' => 'soso',
+      'ful' => 'pular',
+      _ => langueAudio,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        'Nouveau en $nom',
+        style: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w800,
+          fontFamilyFallback: AppTheme.famillesSecours,
+        ),
+      ),
+    );
+  }
+}
+
+class _MatieresVide extends StatelessWidget {
+  final VoidCallback onAjouter;
+  const _MatieresVide({required this.onAjouter});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.bleuClair,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.bleu),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.auto_stories_outlined, color: AppTheme.navy, size: 32),
+          const SizedBox(height: 8),
+          const Text(
+            'Ajoute tes matières pour recevoir des suggestions adaptées.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: onAjouter,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Ajouter une matière'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.navy,
+              side: const BorderSide(color: AppTheme.bleu, width: 2),
+            ),
+          ),
         ],
       ),
     );

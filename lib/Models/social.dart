@@ -37,6 +37,7 @@ class ContenuResume {
   final bool fait;
   final bool horsLigne;
   final int position;
+  final String? langueAudio;
 
   const ContenuResume({
     required this.id,
@@ -50,6 +51,7 @@ class ContenuResume {
     this.fait = false,
     this.horsLigne = false,
     this.position = 0,
+    this.langueAudio,
   });
 }
 
@@ -269,6 +271,17 @@ extension CreateurJson on Createur {
     contenus: (json['contenus'] as num?)?.toInt() ?? 0,
     bio: json['bio'] as String? ?? '',
   );
+
+  Map<String, dynamic> enJson() => {
+    'id': id,
+    'pseudo': pseudo,
+    'nom': nom,
+    'etablissement': etablissement,
+    'initiales': initiales,
+    'abonnes': abonnes,
+    'contenus': contenus,
+    'bio': bio,
+  };
 }
 
 extension ContenuResumeJson on ContenuResume {
@@ -306,6 +319,22 @@ extension ContenuResumeJson on ContenuResume {
       fait: json['fait'] as bool? ?? false,
       horsLigne: json['horsLigne'] as bool? ?? false,
       position: (json['position'] as num?)?.toInt() ?? 0,
+      langueAudio: json['langueAudio'] as String?,
     );
   }
+
+  Map<String, dynamic> enJson() => {
+    'id': id,
+    'type': type.name,
+    'titre': titre,
+    'meta': meta,
+    'createurId': createurId,
+    'createurPseudo': createurPseudo,
+    'matiere': matiere,
+    'publieLe': publieLe.toIso8601String(),
+    'fait': fait,
+    'horsLigne': horsLigne,
+    'position': position,
+    if (langueAudio != null) 'langueAudio': langueAudio,
+  };
 }

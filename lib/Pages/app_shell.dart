@@ -8,6 +8,8 @@ import '../Models/social.dart';
 import '../Providers/app_state.dart';
 import '../Providers/job_tracker_provider.dart';
 import '../Repositories/feed_repository.dart';
+import '../Repositories/reprise_repository.dart';
+import '../Services/historique_consultation.dart';
 import '../Services/mobile_feed_api.dart';
 import '../Services/push_router.dart';
 import '../Widgets/barre_navigation.dart';
@@ -30,6 +32,10 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   OngletApp _onglet = OngletApp.feed;
   final _ouverture = ValueNotifier<ContenuResume?>(null);
+  final _historiqueConsultation = HistoriqueConsultation();
+  late final RepriseRepository _reprise = RepriseRepository(
+    historique: _historiqueConsultation,
+  );
   AppState? _etatEcoute;
   late final SuiviJobsProvider _suivi;
 
@@ -174,6 +180,8 @@ class _AppShellState extends State<AppShell> {
   void _ouvrirDansFeed(ContenuResume c) {
     setState(() => _onglet = OngletApp.feed);
     _ouverture.value = c;
+    unawaited(_historiqueConsultation.noter(c));
+    unawaited(_reprise.charger());
   }
 
   @override
@@ -185,7 +193,7 @@ class _AppShellState extends State<AppShell> {
             index: _onglet.index,
             children: [
               SafeArea(bottom: false, child: FeedPage(ouverture: _ouverture)),
-              ExplorerPage(onOuvrir: _ouvrirDansFeed),
+              ExplorerPage(onOuvrir: _ouvrirDansFeed, reprise: _reprise),
               CreerPage(
                 onJobCree: (job) => unawaited(_suivi.ajouter(job)),
                 onGenere: () => setState(() => _onglet = OngletApp.feed),

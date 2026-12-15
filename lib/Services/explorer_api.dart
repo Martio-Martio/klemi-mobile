@@ -18,11 +18,23 @@ class ExplorerApi {
   final ApiClient _client;
   ExplorerApi([ApiClient? client]) : _client = client ?? ApiClient.instance;
 
-  Future<ExplorerAccueil> getExplore({String? lang, String? langAudio}) async {
+  Future<ExplorerAccueil> getExplore({
+    String? lang,
+    String? langAudio,
+    String? niveau,
+    List<String>? matieres,
+  }) async {
     final reponse =
         await _client.get(
               '/mobile/explore',
-              query: {'lang': ?lang, 'langAudio': ?langAudio},
+              query: {
+                'lang': ?lang,
+                'langAudio': ?langAudio,
+                'niveau': ?niveau,
+                'matieres': ?(matieres != null && matieres.isNotEmpty
+                    ? matieres.join(',')
+                    : null),
+              },
             )
             as Map<String, dynamic>;
     return ExplorerAccueil(
@@ -42,6 +54,8 @@ class ExplorerApi {
     int limit = 20,
     String? lang,
     String? langAudio,
+    String? niveau,
+    String? tri,
   }) async {
     final reponse =
         await _client.get(
@@ -54,6 +68,8 @@ class ExplorerApi {
                 'limit': limit,
                 'lang': ?lang,
                 'langAudio': ?langAudio,
+                'niveau': ?niveau,
+                'tri': ?tri,
               },
             )
             as Map<String, dynamic>;
