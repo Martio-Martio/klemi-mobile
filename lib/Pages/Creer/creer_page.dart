@@ -14,6 +14,7 @@ import '../../Models/feed_item.dart';
 import '../../Providers/app_state.dart';
 import '../../Services/api_exception.dart';
 import '../../Services/creation_api.dart';
+import '../../Services/mobile_titles_api.dart';
 import '../../Widgets/klemi_widgets.dart';
 import '../../Widgets/klemi_zone_photos.dart';
 import '../Auth/langue_page.dart';
@@ -53,8 +54,12 @@ class _CreerPageState extends State<CreerPage> {
 
   final _texte = TextEditingController();
   final _urlYoutube = TextEditingController();
+  final _titreController = TextEditingController();
+  bool _genererTitreAuto = true;
+  bool _previewTitreEnCours = false;
 
   late final CreationApi _api = widget.api ?? CreationApi();
+  late final MobileTitlesApi _titresApi = MobileTitlesApi();
 
   List<String> get _extensionsFichier => _type == TypeContenu.podcast
       ? const ['pdf']
@@ -64,7 +69,15 @@ class _CreerPageState extends State<CreerPage> {
   void dispose() {
     _texte.dispose();
     _urlYoutube.dispose();
+    _titreController.dispose();
     super.dispose();
+  }
+
+  bool get _sourceSynchrone => _source == 'text';
+
+  bool get _peutDemanderSuggestion {
+    if (_source != 'text') return false;
+    return _texte.text.trim().length >= 40;
   }
 
   Color get _couleurType => switch (_type) {
@@ -195,6 +208,8 @@ class _CreerPageState extends State<CreerPage> {
             ),
             const SizedBox(height: 12),
             _zoneSource(),
+            const SizedBox(height: 16),
+            _sectionTitre(langue),
             const SizedBox(height: 16),
             switch (_type) {
               TypeContenu.quiz => _optionsQuiz(etat),
@@ -679,6 +694,10 @@ class _CreerPageState extends State<CreerPage> {
       _snack('Colle une URL YouTube valide (youtube.com ou youtu.be).');
       return false;
     }
+    if (!_genererTitreAuto && _titreController.text.trim().isEmpty) {
+      _snack('Saisis un titre ou passe en mode « Auto ».');
+      return false;
+    }
     return true;
   }
 
@@ -700,6 +719,9 @@ class _CreerPageState extends State<CreerPage> {
       TypeContenu.fiche => 'Essentiel · Dates clés · Lexique bilingue',
       TypeContenu.podcast => _duree == 0 ? 'Court · 5 min' : 'Moyen · 12 min',
     };
+    final titreLigne = _genererTitreAuto
+        ? 'Titre : généré automatiquement'
+        : 'Titre : ${_titreController.text.trim()}';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -711,15 +733,21 @@ class _CreerPageState extends State<CreerPage> {
           style: const TextStyle(fontFamilyFallback: AppTheme.famillesSecours),
         ),
         Text(options),
+        Text(
+          titreLigne,
+          style: const TextStyle(fontFamilyFallback: AppTheme.famillesSecours),
+        ),
       ],
     );
   }
 
   Future<void> _generer(AppState etat) async {
     final langue = _langueEffective(etat).id;
+    final titreSaisi = _titreController.text.trim();
     final options = OptionsCreation(
       nombreQuestions: _questions,
       dureePodcast: _duree == 0 ? 'court' : 'moyen',
+      titre: _genererTitreAuto || titreSaisi.isEmpty ? null : titreSaisi,
     );
 
     setState(() => _enCours = true);
@@ -856,6 +884,151 @@ class _CreerPageState extends State<CreerPage> {
   }
 
   // ─── Petits widgets utilitaires ────────────────────────────────────────
+
+  Widget _sectionTitre(Langue langue) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _titre('Titre'),
+        Row(
+          children: [
+            Expanded(
+              child: _boutonModeTitre(
+                libelle: 'Auto',
+                icone: Icons.auto_awesome_outlined,
+                actif: _genererTitreAuto,
+                onTap: () => setState(() => _genererTitreAuto = true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _boutonModeTitre(
+                libelle: 'Saisir',
+                icone: Icons.edit_outlined,
+                actif: !_genererTitreAuto,
+                onTap: () => setState(() => _genererTitreAuto = false),
+              ),
+            ),
+          ],
+        ),
+        if (!_genererTitreAuto) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _titreController,
+            maxLength: 120,
+            decoration: const InputDecoration(
+              hintText: 'Ex. Révisions bac — Soundiata Keïta',
+              counterText: '',
+            ),
+          ),
+        ] else if (_sourceSynchrone) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Le titre sera généré à partir de ton texte.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.texteDiscret,
+                    fontFamilyFallback: AppTheme.famillesSecours,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _peutDemanderSuggestion && !_previewTitreEnCours
+                    ? () => _demanderSuggestionTitre(langue)
+                    : null,
+                icon: _previewTitreEnCours
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_fix_high_outlined, size: 18),
+                label: const Text('Suggérer'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ],
+          ),
+        ] else ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Un titre sera généré après analyse du contenu.',
+            style: TextStyle(
+              fontSize: 12,
+              color: AppTheme.texteDiscret,
+              fontFamilyFallback: AppTheme.famillesSecours,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _boutonModeTitre({
+    required String libelle,
+    required IconData icone,
+    required bool actif,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: actif ? _couleurType.withValues(alpha: 0.12) : AppTheme.blanc,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: actif ? _couleurType : AppTheme.bordure,
+            width: actif ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icone, size: 18, color: AppTheme.navy),
+            const SizedBox(width: 6),
+            Text(
+              libelle,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _demanderSuggestionTitre(Langue langue) async {
+    if (_previewTitreEnCours) return;
+    setState(() => _previewTitreEnCours = true);
+    final suggestion = await _titresApi.suggerer(
+      type: _type,
+      contenu: _texte.text,
+      langue: langue.id,
+    );
+    if (!mounted) return;
+    setState(() {
+      _previewTitreEnCours = false;
+      if (suggestion != null && suggestion.isNotEmpty) {
+        _titreController.text = suggestion;
+        _genererTitreAuto = false;
+      }
+    });
+    if (suggestion == null) {
+      _snack(
+        'Pas de suggestion disponible pour le moment. Tu peux saisir un titre.',
+      );
+    }
+  }
 
   Widget _titre(String t) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
