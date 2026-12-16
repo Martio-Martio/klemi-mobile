@@ -13,7 +13,7 @@ import 'package:klemi/Services/mobile_feed_api.dart';
 Map<String, dynamic> _quizJson({String id = 'q-1'}) => {
   'id': id,
   'type': 'quiz',
-  'titre': 'Qui a fondé Tombouctou ?',
+  'titre': 'Histoire du Mali',
   'langue': 'fr',
   'auteur': {
     'id': 'u-1',
@@ -27,6 +27,7 @@ Map<String, dynamic> _quizJson({String id = 'q-1'}) => {
   'likedByMe': true,
   'savedByMe': true,
   'matiere': 'Histoire',
+  'question': 'Qui a fondé Tombouctou ?',
   'numero': 1,
   'total': 5,
   'reponses': ['Askia', 'Soundiata', 'Les Touaregs', 'Mansa Moussa'],

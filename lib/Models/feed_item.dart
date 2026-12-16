@@ -46,6 +46,7 @@ abstract class FeedItem {
 
 class QuizItem extends FeedItem {
   final String matiere;
+  final String question;
   final int numero;
   final int total;
   final List<String> reponses;
@@ -64,6 +65,7 @@ class QuizItem extends FeedItem {
     super.savedByMe,
     super.createdAt,
     required this.matiere,
+    required this.question,
     required this.numero,
     required this.total,
     required this.reponses,
@@ -175,6 +177,7 @@ Map<String, dynamic> feedItemVersJson(FeedItem item) {
         ...base,
         'type': 'quiz',
         'matiere': q.matiere,
+        'question': q.question,
         'numero': q.numero,
         'total': q.total,
         'reponses': q.reponses,
@@ -267,6 +270,7 @@ QuizItem _quizDepuisJson(Map<String, dynamic> json) => QuizItem(
       ? null
       : DateTime.parse(json['createdAt'] as String),
   matiere: json['matiere'] as String? ?? '',
+  question: json['question'] as String? ?? '',
   numero: (json['numero'] as num?)?.toInt() ?? 1,
   total: (json['total'] as num?)?.toInt() ?? 1,
   reponses: _listeStrings(json['reponses']),

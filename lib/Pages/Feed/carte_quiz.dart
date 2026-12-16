@@ -237,7 +237,7 @@ class _CarteQuizState extends State<CarteQuiz> {
           ),
           const SizedBox(height: 18),
           Text(
-            q.titre,
+            q.question.isNotEmpty ? q.question : q.titre,
             style: const TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w800,
