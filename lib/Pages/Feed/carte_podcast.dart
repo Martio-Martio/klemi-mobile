@@ -404,10 +404,10 @@ class _CartePodcastState extends State<CartePodcast> {
           Text(
             p.titre,
             style: const TextStyle(
-              fontSize: 26,
+              fontSize: 20,
               fontWeight: FontWeight.w800,
-              height: 1.2,
-              letterSpacing: -0.3,
+              height: 1.25,
+              letterSpacing: -0.2,
               fontFamilyFallback: AppTheme.famillesSecours,
             ),
           ),
